@@ -9,6 +9,7 @@ import warnings
 
 from simba import util
 from simba.simulate import simulate, modes_simulation
+from tests.helpers import record_strategy_options
 from tests.test_example import adjust_paths
 
 root_path = Path(__file__).parent.parent
@@ -70,8 +71,22 @@ class TestSimulate:
         # + 2.05 electricity tax = 14.627 ct/kWh
         assert any(m.startswith("oemof: GC Station-0:") and "energy price 0.1463 €/kWh" in m
                    for m in messages)
+        # grid connection rate computed by SimBA (MV: 158.3 €/kW / 50 a)
+        assert any(m.startswith("oemof: GC Station-0:") and "grid connection 3.17 €/kW·a" in m
+                   for m in messages)
         # objective file saved with input files
         assert (tmp_path / "oemof_objective.json").exists()
+
+    def test_oemof_objective_rates_in_later_modes(self, monkeypatch):
+        # every SpiceEV run gets the capex rates, also re-runs of later modes
+        options = record_strategy_options(monkeypatch)
+        args = self.get_args()
+        args.mode = ["sim_greedy"]
+        simulate(args)
+        assert len(options) == 2
+        for opts in options:
+            assert opts["oemof_objective_rates"]["Station-0"]["grid_connection"] == (
+                pytest.approx(158.3 / 50))
 
     def test_mandatory_missing(self):
         mandatory_args = {

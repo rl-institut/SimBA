@@ -1,6 +1,7 @@
 from argparse import Namespace
 from copy import deepcopy
 from datetime import timedelta, datetime # noqa
+import logging
 import math
 import pytest
 import sys
@@ -12,7 +13,7 @@ from simba import rotation, schedule, util
 from simba.data_container import DataContainer
 from simba.simulate import pre_simulation
 from tests.conftest import example_root, file_root
-from tests.helpers import generate_basic_schedule, MANDATORY_ARGS
+from tests.helpers import generate_basic_schedule, MANDATORY_ARGS, record_strategy_options
 
 
 class BasicSchedule:
@@ -708,3 +709,40 @@ class TestSchedule(BasicSchedule):
         s.calculate_rotation_consumption(r)
         for trip in r.trips:
             assert trip.consumption is not None
+
+    def test_oemof_objective_rates(self, monkeypatch):
+        options = record_strategy_options(monkeypatch)
+        sched, scen, args = self.basic_run()
+        rates = options[-1]["oemof_objective_rates"]
+        # €/kW·a from example cost params: capex_gc_per_kW / lifetime_gc
+        # + capex_transformer_per_kW · (1 / lifetime_transformer + c_maint_transformer_per_year)
+        grid_connection = {"MV": 158.3 / 50, "LV": 24.14 / 50}
+        assert set(rates) == set(scen.components.grid_connectors)
+        for gc_id, gc in scen.components.grid_connectors.items():
+            assert rates[gc_id]["grid_connection"] == pytest.approx(
+                grid_connection[gc.voltage_level])
+            # €/kWh·a: capex_per_kWh · (1 / lifetime_stat_storage + c_maint_stat_storage_per_year)
+            assert rates[gc_id]["stationary_storage_sizing"] == pytest.approx(0.07)
+        # passed to the strategy only, not saved with the config
+        assert "oemof_objective_rates" not in vars(args)
+
+    def test_oemof_objective_rates_missing_cost_params(self, monkeypatch, caplog):
+        sched, scen, args = self.basic_run()
+        gc_operator, gc_voltage = sorted(scen.components.grid_connectors)
+        cost_params = sched.data_container.cost_parameters_data
+        del cost_params["stationary_storage"]
+        # one station with unknown grid operator, one with voltage level missing in gc
+        sched.stations[gc_operator]["grid_operator"] = "unknown_operator"
+        sched.stations[gc_voltage]["voltage_level"] = "LV"
+        del cost_params["default_grid_operator"]["gc"]["LV"]
+        options = record_strategy_options(monkeypatch)
+        with caplog.at_level(logging.INFO):
+            sched.run(args)
+        rates = options[-1]["oemof_objective_rates"]
+        messages = [r.getMessage() for r in caplog.records]
+        # rates left out, logged per station with what is missing
+        for gc_id in [gc_operator, gc_voltage]:
+            assert rates.get(gc_id, dict()) == dict()
+            assert any(gc_id in m and "stationary_storage" in m for m in messages)
+        assert any(gc_operator in m and "unknown_operator" in m for m in messages)
+        assert any(gc_voltage in m and "gc" in m and "LV" in m for m in messages)

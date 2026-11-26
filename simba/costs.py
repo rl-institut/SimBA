@@ -61,6 +61,49 @@ def calculate_costs(c_params, scenario, schedule, args):
     return cost_object
 
 
+def get_oemof_objective_rates(c_params, grid_connectors):
+    """ Get capex rates per grid connector for the objective of SpiceEV strategy oemof_solph.
+
+    Rates that can't be computed from the cost parameters are left out and logged.
+
+    :param c_params: Infrastructure component costs and specific grid operator costs
+    :type c_params: dict
+    :param grid_connectors: grid connectors of SpiceEV scenario by ID
+    :type grid_connectors: dict
+    :return: grid_connection in €/kW·a and stationary_storage_sizing in €/kWh·a per GC ID
+    :rtype: dict
+    """
+    rates = dict()
+    for gc_id, gc in grid_connectors.items():
+        rates[gc_id] = dict()
+        missing = []
+        # power dependent capex of grid connection and transformer per year, transformer
+        # maintenance (as in Costs.set_grid_connection_costs)
+        try:
+            c_params_gc = c_params[gc.grid_operator]["gc"]
+            c_params_vl = c_params_gc[gc.voltage_level]
+            rates[gc_id]["grid_connection"] = (
+                c_params_vl["capex_gc_per_kW"] / c_params_gc["lifetime_gc"]
+                + c_params_vl["capex_transformer_per_kW"] * (
+                    1 / c_params_gc["lifetime_transformer"]
+                    + c_params_gc["c_maint_transformer_per_year"]))
+        except KeyError as e:
+            missing.append(f"grid_connection (grid operator {gc.grid_operator}, gc, voltage "
+                           f"level {gc.voltage_level}: entry {e} missing)")
+        # capex per kWh of stationary storage per year, maintenance
+        try:
+            c_params_storage = c_params["stationary_storage"]
+            rates[gc_id]["stationary_storage_sizing"] = c_params_storage["capex_per_kWh"] * (
+                1 / c_params_storage["lifetime_stat_storage"]
+                + c_params_storage["c_maint_stat_storage_per_year"])
+        except KeyError as e:
+            missing.append(f"stationary_storage_sizing (stationary_storage: entry {e} missing)")
+        if missing:
+            logging.info(f"oemof_objective_rates: {gc_id}: rates left out, not computable from "
+                         f"cost parameters: {', '.join(missing)}")
+    return rates
+
+
 class Costs:
     """ Class representing costs associated with vehicles and infrastructure.
 

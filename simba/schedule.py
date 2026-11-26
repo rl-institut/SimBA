@@ -248,6 +248,13 @@ class Schedule:
         assert all([rot.vehicle_id is not None for rot in self.rotations.values()])
         assert mode in spice_ev.strategy.STRATEGIES
         scenario = self.generate_scenario(args)
+        # strategy options: args and capex rates for strategy oemof_solph
+        # import here: simba.costs imports simba.schedule
+        from simba.costs import get_oemof_objective_rates
+        options = vars(args).copy()
+        cost_params = self.data_container.cost_parameters_data if self.data_container else {}
+        options["oemof_objective_rates"] = get_oemof_objective_rates(
+            cost_params, scenario.components.grid_connectors)
 
         logging.info("Running SpiceEV...")
         if logging.root.level > logging.DEBUG:
@@ -255,10 +262,10 @@ class Schedule:
             # logging.root.level is lowest of console and file (if present)
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore', UserWarning)
-                scenario.run(mode, vars(args).copy())
+                scenario.run(mode, options)
         else:
             # debug: log SpiceEV warnings as well
-            scenario.run(mode, vars(args).copy())
+            scenario.run(mode, options)
         assert scenario.step_i == scenario.n_intervals, \
             'SpiceEV simulation aborted, see above for details'
         return scenario
