@@ -77,6 +77,32 @@ class TestSimulate:
         # objective file saved with input files
         assert (tmp_path / "oemof_objective.json").exists()
 
+    def test_oemof_objective_rates_missing_logged(self, caplog, tmp_path, monkeypatch):
+        # strategy oemof_solph: rates missing in cost params are logged per station
+        pytest.importorskip("oemof.solph")
+        cost_params = json.loads((example_path / "costs/cost_params.json").read_text())
+        del cost_params["stationary_storage"]
+        cost_params["default_grid_operator"]["gc"]["MV"].pop("capex_gc_per_kW")
+        cost_params_path = tmp_path / "cost_params.json"
+        cost_params_path.write_text(json.dumps(cost_params))
+        cfg_path = tmp_path / "simba.cfg"
+        cfg_path.write_text(adjust_paths(
+            (example_path / "configs/oemof_strategy.cfg").read_text(), tmp_path))
+        monkeypatch.setattr(sys, "argv", ["foo", "--config", str(cfg_path)])
+        args = util.get_args()
+        args.output_directory_input = tmp_path
+        args.cost_parameters_path = cost_params_path
+        args.mode = []
+        # objective file weights grid connection: missing rate aborts in SpiceEV
+        with caplog.at_level(logging.INFO), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with pytest.raises(Exception, match="Station-0.*grid_connection"):
+                args.propagate_mode_errors = True
+                simulate(args)
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("Station-0" in m and "rates left out" in m and "stationary_storage" in m
+                   and "capex_gc_per_kW" in m for m in messages)
+
     def test_oemof_objective_rates_in_later_modes(self, monkeypatch):
         # every SpiceEV run gets the capex rates, also re-runs of later modes
         options = record_strategy_options(monkeypatch)

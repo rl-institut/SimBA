@@ -61,15 +61,17 @@ def calculate_costs(c_params, scenario, schedule, args):
     return cost_object
 
 
-def get_oemof_objective_rates(c_params, grid_connectors):
+def get_oemof_objective_rates(c_params, grid_connectors, log_missing=True):
     """ Get capex rates per grid connector for the objective of SpiceEV strategy oemof_solph.
 
-    Rates that can't be computed from the cost parameters are left out and logged.
+    Rates that can't be computed from the cost parameters are left out.
 
     :param c_params: Infrastructure component costs and specific grid operator costs
     :type c_params: dict
     :param grid_connectors: grid connectors of SpiceEV scenario by ID
     :type grid_connectors: dict
+    :param log_missing: log left out rates per grid connector
+    :type log_missing: bool
     :return: grid_connection in €/kW·a and stationary_storage_sizing in €/kWh·a per GC ID
     :rtype: dict
     """
@@ -98,7 +100,7 @@ def get_oemof_objective_rates(c_params, grid_connectors):
                 + c_params_storage["c_maint_stat_storage_per_year"])
         except KeyError as e:
             missing.append(f"stationary_storage_sizing (stationary_storage: entry {e} missing)")
-        if missing:
+        if missing and log_missing:
             logging.info(f"oemof_objective_rates: {gc_id}: rates left out, not computable from "
                          f"cost parameters: {', '.join(missing)}")
     return rates

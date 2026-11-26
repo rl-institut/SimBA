@@ -739,10 +739,9 @@ class TestSchedule(BasicSchedule):
         with caplog.at_level(logging.INFO):
             sched.run(args)
         rates = options[-1]["oemof_objective_rates"]
-        messages = [r.getMessage() for r in caplog.records]
-        # rates left out, logged per station with what is missing
+        # rates left out
         for gc_id in [gc_operator, gc_voltage]:
             assert rates.get(gc_id, dict()) == dict()
-            assert any(gc_id in m and "stationary_storage" in m for m in messages)
-        assert any(gc_operator in m and "unknown_operator" in m for m in messages)
-        assert any(gc_voltage in m and "gc" in m and "LV" in m for m in messages)
+        # strategy is not oemof_solph: not logged
+        assert args.strategy_deps != "oemof_solph"
+        assert not any("rates left out" in r.getMessage() for r in caplog.records)

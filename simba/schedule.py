@@ -253,8 +253,12 @@ class Schedule:
         from simba.costs import get_oemof_objective_rates
         options = vars(args).copy()
         cost_params = self.data_container.cost_parameters_data if self.data_container else {}
+        # left out rates only logged if oemof_solph is used
+        strategy_deps = str(options.get("strategy_deps")).lower()
+        uses_oemof = mode == "oemof_solph" or (
+            mode == "distributed" and strategy_deps == "oemof_solph")
         options["oemof_objective_rates"] = get_oemof_objective_rates(
-            cost_params, scenario.components.grid_connectors)
+            cost_params, scenario.components.grid_connectors, log_missing=uses_oemof)
 
         logging.info("Running SpiceEV...")
         if logging.root.level > logging.DEBUG:
