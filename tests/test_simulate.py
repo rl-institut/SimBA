@@ -77,6 +77,39 @@ class TestSimulate:
         # objective file saved with input files
         assert (tmp_path / "oemof_objective.json").exists()
 
+    def test_oemof_variable_prices(self, caplog, tmp_path, monkeypatch):
+        # variable_*: price CSV of the depot drives the optimization
+        pytest.importorskip("oemof.solph")
+        with open(example_path / "electrified_stations/electrified_stations_depot.json") as f:
+            stations = util.uncomment_json_file(f)
+        stations["Station-0"]["price_csv"] = {
+            "csv_file": str(example_path / "costs/price_timeseries_extended.csv"),
+            "procurement_column": "procurement", "virtual_column": "virtual"}
+        stations_path = tmp_path / "electrified_stations.json"
+        stations_path.write_text(json.dumps(stations))
+        objective = json.loads((example_path / "configs/oemof_objective.json").read_text())
+        objective["electricity_costs_method"]["value"] = "variable_wo_plw"
+        objective.pop("gc_overrides", None)
+        objective_path = tmp_path / "objective.json"
+        objective_path.write_text(json.dumps(objective))
+        cfg_path = tmp_path / "simba.cfg"
+        cfg_path.write_text(adjust_paths(
+            (example_path / "configs/oemof_strategy.cfg").read_text(), tmp_path))
+        monkeypatch.setattr(sys, "argv", ["foo", "--config", str(cfg_path)])
+        args = util.get_args()
+        args.output_directory_input = tmp_path
+        args.electrified_stations_path = stations_path
+        args.oemof_objective_path = objective_path
+        args.mode = []
+        with caplog.at_level(logging.INFO), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            simulate(args)
+        messages = [r.getMessage() for r in caplog.records]
+        # optimization and cost calculation methods, commodity filled from cost params
+        assert any(m.startswith("oemof: GC Station-0:")
+                   and "variable_wo_plw (cost calculation fixed_w_plw)" in m
+                   and "price series with procurement, fixed commodity" in m for m in messages)
+
     def test_oemof_objective_rates_missing_logged(self, caplog, tmp_path, monkeypatch):
         # strategy oemof_solph: rates missing in cost params are logged per station
         pytest.importorskip("oemof.solph")

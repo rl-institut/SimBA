@@ -74,6 +74,8 @@ class Schedule:
         self.original_rotations = None
         self.station_data = None
         self.time_windows = None
+        # price components in the price signal per GC (set in generate_scenario)
+        self.price_components = dict()
 
         # numeric charging curves for min standing time, set by fixed_recharge vehicle assignment
         self.recharge_curves = None
@@ -250,7 +252,7 @@ class Schedule:
         assert all([rot.vehicle_id is not None for rot in self.rotations.values()])
         assert mode in spice_ev.strategy.STRATEGIES
         scenario = self.generate_scenario(args)
-        # strategy options: args and capex rates for strategy oemof_solph
+        # strategy options: args, capex rates and price components for strategy oemof_solph
         # import here: simba.costs imports simba.schedule
         from simba.costs import get_oemof_objective_rates
         options = vars(args).copy()
@@ -261,6 +263,7 @@ class Schedule:
             mode == "distributed" and strategy_deps == "oemof_solph")
         options["oemof_objective_rates"] = get_oemof_objective_rates(
             cost_params, scenario.components.grid_connectors, log_missing=uses_oemof)
+        options["oemof_price_components"] = self.price_components
 
         logging.info("Running SpiceEV...")
         if logging.root.level > logging.DEBUG:
@@ -1141,8 +1144,12 @@ class Schedule:
             # declare price input files for each station in electrified stations instead
             logging.warning("Unsupported SpiceEV option: include_price_csv. Use at your own risk!")
         random.seed(args.seed)
+        # price components in the summed price signal per GC (None: no price series), for
+        # SpiceEV strategy oemof_solph (virtual costs are part of the sum, but not reported)
+        self.price_components = dict()
         for gc_name in grid_connectors.keys():
             price_csv = self.stations[gc_name].get("price_csv")
+            self.price_components[gc_name] = None
             if price_csv is None:
                 # generate pseudo-random price events
                 events["grid_operator_signals"] += generate_random_price_list(
@@ -1150,6 +1157,11 @@ class Schedule:
             else:
                 # read prices from CSV, convert to events
                 prices = get_price_list_from_csv(price_csv, gc_name)
+                if prices:
+                    # price values: (procurement, commodity, virtual), None if not in CSV
+                    self.price_components[gc_name] = [
+                        component for component, price in zip(
+                            ["procurement", "commodity"], prices[0][1]) if price is not None]
                 util.save_input_file(price_csv["csv_file"], args)
                 events["grid_operator_signals"] += generate_event_list_from_prices(
                     prices, gc_name, start_simulation, stop_simulation,
