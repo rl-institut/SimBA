@@ -726,6 +726,34 @@ class TestSchedule(BasicSchedule):
         # passed to the strategy only, not saved with the config
         assert "oemof_objective_rates" not in vars(args)
 
+    def test_oemof_price_components(self, monkeypatch, tmp_path):
+        options = record_strategy_options(monkeypatch)
+        sched, scen, args = self.basic_run()
+        components = options[-1]["oemof_price_components"]
+        # Station-0: procurement, commodity and virtual columns; Station-3: last column of CSV
+        # (commodity); other stations: no price CSV (random prices)
+        expected = {"Station-0": ["procurement", "commodity"], "Station-3": ["commodity"]}
+        assert set(components) == set(scen.components.grid_connectors)
+        for gc_id, gc_components in components.items():
+            assert gc_components == expected.get(gc_id)
+        # procurement only, commodity only
+        with open(tmp_path / "prices.csv", "w") as f:
+            f.write("time,procurement,commodity\n2022-03-07 00:00:00,0.1,0.05\n")
+        sched.stations["Station-0"]["price_csv"] = {
+            "csv_file": tmp_path / "prices.csv", "procurement_column": "procurement"}
+        sched.stations["Station-3"]["price_csv"] = {
+            "csv_file": tmp_path / "prices.csv", "commodity_column": "commodity"}
+        sched.run(args)
+        components = options[-1]["oemof_price_components"]
+        assert components["Station-0"] == ["procurement"]
+        assert components["Station-3"] == ["commodity"]
+        # price CSV not found
+        sched.stations["Station-3"]["price_csv"] = {"csv_file": tmp_path / "missing.csv"}
+        sched.run(args)
+        assert options[-1]["oemof_price_components"]["Station-3"] is None
+        # passed to the strategy only, not saved with the config
+        assert "oemof_price_components" not in vars(args)
+
     def test_oemof_objective_rates_missing_cost_params(self, monkeypatch, caplog):
         sched, scen, args = self.basic_run()
         gc_operator, gc_voltage = sorted(scen.components.grid_connectors)
