@@ -13,18 +13,17 @@
     },
     "grid_connection": {
         "weight": 1,
-        "info": "Power dependent capex of grid connection and transformer (per kW / lifetime) incl. transformer maintenance"
+        "info": "Optional. Power dependent capex of grid connection and transformer (per kW / lifetime) incl. transformer maintenance. Weight > 0 needs strategy option oemof_objective_rates (passed automatically by SimBA, must be set for direct SpiceEV calls)"
     },
     "feed_in_remuneration": {
         "weight": 1,
         "info": "Remuneration for feed-in (PV, V2G, stationary storage) as negative costs"
     },
     "stationary_storage_sizing": {
-        "optimize_capacity": false,
-        "weight": 1,
+        "weight": 0,
         "min_capacity_kWh": 0,
         "max_capacity_kWh": null,
-        "info": "Optimize capacity of stationary storage: capex_per_kWh / lifetime + maintenance. capex_fix is not part of the optimization (would need a MILP), but is included in the cost calculation afterwards"
+        "info": "Optional. Weight > 0 optimizes the capacity of existing stationary storage (capex_per_kWh / lifetime + maintenance), weight 0 keeps the given capacity. max_capacity_kWh null: no upper limit. Weight > 0 needs strategy option oemof_objective_rates (passed automatically by SimBA, must be set for direct SpiceEV calls). capex_fix is not part of the optimization (would need a MILP), but is included in the cost calculation afterwards"
     },
     "stationary_storage_balanced": {
         "value": true,
@@ -33,7 +32,7 @@
     "gc_overrides": [
         {
             "gcs": ["A", "C", "F"],
-            "stationary_storage_sizing": {"optimize_capacity": true, "max_capacity_kWh": 5000}
+            "stationary_storage_sizing": {"weight": 1, "max_capacity_kWh": 5000}
         },
         {
             "gcs": ["B"],
