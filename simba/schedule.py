@@ -76,6 +76,8 @@ class Schedule:
         self.time_windows = None
         # price components in the price signal per GC (set in generate_scenario)
         self.price_components = dict()
+        # stationary battery per station as given, before storage sizing changed its capacity
+        self.given_storages = dict()
 
         self.consumption_calculator: Consumption = None
         self.soc_dispatcher: SocDispatcher = None
@@ -275,6 +277,16 @@ class Schedule:
             scenario.run(mode, options)
         assert scenario.step_i == scenario.n_intervals, \
             'SpiceEV simulation aborted, see above for details'
+        # storage capacity optimized by oemof_solph, else given capacity: used by costs and reports
+        strategy = scenario.strat.strat_deps if mode == "distributed" else scenario.strat
+        capacities = {
+            scenario.components.batteries[b_id].parent: capacity
+            for b_id, capacity in getattr(strategy, "storage_capacities", dict()).items()}
+        for gc_name in capacities:
+            self.given_storages.setdefault(gc_name, dict(self.stations[gc_name]["battery"]))
+        for gc_name, given_storage in self.given_storages.items():
+            self.stations[gc_name]["battery"]["capacity"] = capacities.get(
+                gc_name, given_storage["capacity"])
         return scenario
 
     def set_charging_type(self, ct, rotation_ids=None):
@@ -1031,6 +1043,8 @@ class Schedule:
                         battery = station.get("battery")
                         if battery is not None:
                             # add stationary battery at this station/GC
+                            # storage sizing always starts from the given storage (C-rate)
+                            battery = dict(self.given_storages.get(gc_name, battery))
                             battery["parent"] = gc_name
                             batteries[f"{gc_name} storage"] = battery
 

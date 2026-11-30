@@ -8,6 +8,7 @@ import sys
 import warnings
 
 from simba import util
+from simba.costs import calculate_costs
 from simba.simulate import simulate, modes_simulation
 from tests.helpers import record_strategy_options
 from tests.test_example import adjust_paths
@@ -109,6 +110,49 @@ class TestSimulate:
         assert any(m.startswith("oemof: GC Station-0:")
                    and "variable_wo_plw (cost calculation fixed_w_plw)" in m
                    and "price series with procurement, fixed commodity" in m for m in messages)
+
+    def test_oemof_storage_sizing(self, tmp_path, monkeypatch):
+        # optimized storage capacity is written to the station, costs use it
+        pytest.importorskip("oemof.solph")
+        with open(example_path / "electrified_stations/electrified_stations_depot.json") as f:
+            stations = util.uncomment_json_file(f)
+        stations["Station-0"]["battery"] = {
+            "charging_curve": [[0, 50], [1, 50]], "capacity": 100, "soc": 0}
+        stations_path = tmp_path / "electrified_stations.json"
+        stations_path.write_text(json.dumps(stations))
+        objective = json.loads((example_path / "configs/oemof_objective.json").read_text())
+        objective["stationary_storage_sizing"].update({"weight": 1, "max_capacity_kWh": 1000})
+        objective.pop("gc_overrides", None)
+        objective_path = tmp_path / "objective.json"
+        objective_path.write_text(json.dumps(objective))
+        cfg_path = tmp_path / "simba.cfg"
+        cfg_path.write_text(adjust_paths(
+            (example_path / "configs/oemof_strategy.cfg").read_text(), tmp_path))
+        monkeypatch.setattr(sys, "argv", ["foo", "--config", str(cfg_path)])
+        args = util.get_args()
+        args.output_directory_input = tmp_path
+        args.electrified_stations_path = stations_path
+        args.oemof_objective_path = objective_path
+        args.mode = []
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            schedule, scenario = simulate(args)
+        capacity = scenario.strat.strat_deps.storage_capacities["Station-0 storage"]
+        assert capacity != pytest.approx(100)
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == pytest.approx(capacity)
+        # cost calculation: capex_fix + capex_per_kWh * optimized capacity
+        cost_params = json.loads((example_path / "costs/cost_params.json").read_text())
+        costs = calculate_costs(cost_params, scenario, schedule, args)
+        assert costs.costs_per_gc["Station-0"]["c_stat_storage"] == pytest.approx(1 + capacity)
+        # re-run (later modes): sized again from given storage (same C-rate), same result
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            scenario = schedule.run(args)
+        assert scenario.strat.strat_deps.storage_capacities["Station-0 storage"] == (
+            pytest.approx(capacity, rel=1e-3))
+        # re-run without sizing: given capacity simulated and used by costs
+        schedule.run(args, mode="greedy")
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == 100
 
     def test_oemof_objective_rates_missing_logged(self, caplog, tmp_path, monkeypatch):
         # strategy oemof_solph: rates missing in cost params are logged per station
