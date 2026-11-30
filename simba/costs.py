@@ -502,18 +502,20 @@ class Costs:
             # STATIONARY STORAGE
             # assume there is a stationary storage
             try:
-                # calculate costs of stationary storage
-                c_stat_storage = (
-                        self.params["stationary_storage"]["capex_fix"] +
-                        self.params["stationary_storage"]["capex_per_kWh"] *
-                        self.schedule.stations[gcID]["battery"]["capacity"])
-                self.costs_per_gc[gcID]["c_stat_storage"] = c_stat_storage
+                capacity = self.schedule.stations[gcID]["battery"]["capacity"]
+                # capacity 0 (input or storage sizing result) means no storage: cost is 0
+                if capacity != 0:
+                    # calculate costs of stationary storage
+                    c_stat_storage = (
+                            self.params["stationary_storage"]["capex_fix"] +
+                            self.params["stationary_storage"]["capex_per_kWh"] * capacity)
+                    self.costs_per_gc[gcID]["c_stat_storage"] = c_stat_storage
 
-                self.costs_per_gc[gcID]["c_stat_storage_annual"] = c_stat_storage / self.params[
-                    "stationary_storage"]["lifetime_stat_storage"]
-                self.costs_per_gc[gcID]["c_maint_stat_storage_annual"] = (
-                        c_stat_storage * self.params["stationary_storage"][
-                            "c_maint_stat_storage_per_year"])
+                    self.costs_per_gc[gcID]["c_stat_storage_annual"] = c_stat_storage / (
+                        self.params["stationary_storage"]["lifetime_stat_storage"])
+                    self.costs_per_gc[gcID]["c_maint_stat_storage_annual"] = (
+                            c_stat_storage * self.params["stationary_storage"][
+                                "c_maint_stat_storage_per_year"])
             except KeyError:
                 # if no stationary storage at grid connector: cost is 0
                 pass

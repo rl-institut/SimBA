@@ -285,6 +285,9 @@ class Schedule:
         for gc_name in capacities:
             self.given_storages.setdefault(gc_name, dict(self.stations[gc_name]["battery"]))
         for gc_name, given_storage in self.given_storages.items():
+            if self.stations[gc_name]["battery"]["capacity"] == 0:
+                # 0 kWh sizing result is final: not restored by runs without sizing
+                continue
             self.stations[gc_name]["battery"]["capacity"] = capacities.get(
                 gc_name, given_storage["capacity"])
         return scenario
@@ -1041,7 +1044,11 @@ class Schedule:
                         }
                         # check for stationary battery
                         battery = station.get("battery")
-                        if battery is not None:
+                        if battery is not None and battery.get("capacity") == 0:
+                            # 0 kWh (input or storage sizing result) means no storage, for good
+                            logging.info(f"Station {gc_name}: stationary battery with capacity 0, "
+                                         f"simulated without storage")
+                        elif battery is not None:
                             # add stationary battery at this station/GC
                             # storage sizing always starts from the given storage (C-rate)
                             battery = dict(self.given_storages.get(gc_name, battery))
