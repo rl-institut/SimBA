@@ -8,6 +8,7 @@ import sys
 import warnings
 
 from simba import util
+from simba.costs import calculate_costs
 from simba.simulate import simulate, modes_simulation
 from tests.helpers import record_strategy_options
 from tests.test_example import adjust_paths
@@ -109,6 +110,96 @@ class TestSimulate:
         assert any(m.startswith("oemof: GC Station-0:")
                    and "variable_wo_plw (cost calculation fixed_w_plw)" in m
                    and "price series with procurement, fixed commodity" in m for m in messages)
+
+    def get_storage_sizing_args(self, tmp_path, monkeypatch, capacity=100, sizing=None):
+        # oemof config with storage sizing (weight 1) and a battery at depot Station-0
+        pytest.importorskip("oemof.solph")
+        with open(example_path / "electrified_stations/electrified_stations_depot.json") as f:
+            stations = util.uncomment_json_file(f)
+        stations["Station-0"]["battery"] = {
+            "charging_curve": [[0, 50], [1, 50]], "capacity": capacity, "soc": 0}
+        stations_path = tmp_path / "electrified_stations.json"
+        stations_path.write_text(json.dumps(stations))
+        objective = json.loads((example_path / "configs/oemof_objective.json").read_text())
+        objective["stationary_storage_sizing"].update(
+            dict({"weight": 1, "max_capacity_kWh": 1000}, **(sizing or dict())))
+        objective.pop("gc_overrides", None)
+        objective_path = tmp_path / "objective.json"
+        objective_path.write_text(json.dumps(objective))
+        cfg_path = tmp_path / "simba.cfg"
+        cfg_path.write_text(adjust_paths(
+            (example_path / "configs/oemof_strategy.cfg").read_text(), tmp_path))
+        monkeypatch.setattr(sys, "argv", ["foo", "--config", str(cfg_path)])
+        args = util.get_args()
+        args.output_directory_input = tmp_path
+        args.electrified_stations_path = stations_path
+        args.oemof_objective_path = objective_path
+        args.mode = []
+        return args
+
+    def test_oemof_storage_sizing(self, tmp_path, monkeypatch):
+        # optimized storage capacity is written to the station, costs use it
+        args = self.get_storage_sizing_args(tmp_path, monkeypatch)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            schedule, scenario = simulate(args)
+        capacity = scenario.strat.strat_deps.storage_capacities["Station-0 storage"]
+        assert capacity != pytest.approx(100)
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == pytest.approx(capacity)
+        # cost calculation: capex_fix + capex_per_kWh * optimized capacity
+        cost_params = json.loads((example_path / "costs/cost_params.json").read_text())
+        costs = calculate_costs(cost_params, scenario, schedule, args)
+        assert costs.costs_per_gc["Station-0"]["c_stat_storage"] == pytest.approx(1 + capacity)
+        # re-run (later modes): sized again from given storage (same C-rate), same result
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            scenario = schedule.run(args)
+        assert scenario.strat.strat_deps.storage_capacities["Station-0 storage"] == (
+            pytest.approx(capacity, rel=1e-3))
+        # re-run without sizing: given capacity simulated and used by costs
+        schedule.run(args, mode="greedy")
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == 100
+
+    @staticmethod
+    def assert_no_storage_costs(schedule, scenario, args):
+        cost_params = json.loads((example_path / "costs/cost_params.json").read_text())
+        costs = calculate_costs(cost_params, scenario, schedule, args)
+        for key in ["c_stat_storage", "c_stat_storage_annual", "c_maint_stat_storage_annual"]:
+            assert costs.costs_per_gc["Station-0"][key] == 0
+
+    def test_oemof_storage_sizing_zero_is_final(self, tmp_path, monkeypatch, caplog):
+        # sizing result 0 kWh: no storage costs, later runs without storage
+        args = self.get_storage_sizing_args(tmp_path, monkeypatch, sizing={"max_capacity_kWh": 0})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            schedule, scenario = simulate(args)
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == 0
+        self.assert_no_storage_costs(schedule, scenario, args)
+        # sizing again: GC without storage (SpiceEV warnings only passed on at log level debug)
+        caplog.set_level(logging.DEBUG)
+        caplog.clear()
+        with pytest.warns(UserWarning, match="Station-0.*no stationary storage"):
+            scenario = schedule.run(args)
+        assert scenario.components.batteries == dict()
+        assert len([r for r in caplog.records if r.levelno == logging.INFO
+                    and "Station-0" in r.getMessage() and "capacity 0" in r.getMessage()]) == 1
+        # run without sizing: still no storage
+        scenario = schedule.run(args, mode="greedy")
+        assert scenario.components.batteries == dict()
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == 0
+        self.assert_no_storage_costs(schedule, scenario, args)
+
+    def test_zero_capacity_storage_in_input(self, tmp_path, monkeypatch, caplog):
+        # battery with capacity 0 in electrified stations: no storage
+        args = self.get_storage_sizing_args(tmp_path, monkeypatch, capacity=0)
+        caplog.set_level(logging.DEBUG)
+        with pytest.warns(UserWarning, match="Station-0.*no stationary storage"):
+            schedule, scenario = simulate(args)
+        assert scenario.components.batteries == dict()
+        assert any(r.levelno == logging.INFO and "Station-0" in r.getMessage()
+                   and "capacity 0" in r.getMessage() for r in caplog.records)
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == 0
+        self.assert_no_storage_costs(schedule, scenario, args)
 
     def test_oemof_objective_rates_missing_logged(self, caplog, tmp_path, monkeypatch):
         # strategy oemof_solph: rates missing in cost params are logged per station
