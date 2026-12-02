@@ -290,6 +290,16 @@ To analyze your own electric bus schedule, the data needs to be provided as a .c
    * - level_of_loading
      - The level of loading of the bus on this trip in between 0 and 1
      - 0.5.
+   * - consumption_driving
+     - | Energy consumed while driving this trip in **kWh**. If given, the driving consumption
+       | of this trip is not calculated (mileage, temperature, level of loading, incline and
+       | speed are ignored for it). May be negative.
+     - 12.3
+   * - consumption_idle
+     - | Energy consumed while standing between this trip and the next trip of the rotation
+       | in **kWh**, not negative. If given, idle_consumption of the vehicle type is not used
+       | for this break. Ignored for the last trip of a rotation.
+     - 0.8
 
 This is how a schedule file might look like.
 

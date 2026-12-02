@@ -3,13 +3,15 @@ import argparse
 import csv
 import logging
 import datetime
+import math
 from pathlib import Path
 from typing import Dict, Iterator
 
 import pandas as pd
 
 from simba import util, ids
-from simba.ids import INCLINE, LEVEL_OF_LOADING, SPEED, T_AMB, TEMPERATURE, CONSUMPTION
+from simba.ids import INCLINE, LEVEL_OF_LOADING, SPEED, T_AMB, TEMPERATURE, CONSUMPTION, \
+    CONSUMPTION_DRIVING, CONSUMPTION_IDLE
 
 
 class DataContainer:
@@ -59,11 +61,15 @@ class DataContainer:
 
         :param file_path: csv file path
         :return: self with trip data
+        :raises ValueError: if a given consumption is invalid
         """
 
         self.trip_data = []
         with open(file_path, 'r', encoding='utf-8') as trips_file:
             trip_reader = csv.DictReader(trips_file)
+            if "consumption" in (trip_reader.fieldnames or []):
+                logging.warning(f"Column 'consumption' in {file_path} is ignored. Use "
+                                f"'{CONSUMPTION_DRIVING}' and '{CONSUMPTION_IDLE}' instead.")
             for trip in trip_reader:
                 trip_d = dict(trip)
                 trip_d["arrival_time"] = datetime.datetime.fromisoformat(trip["arrival_time"])
@@ -71,6 +77,15 @@ class DataContainer:
                 trip_d[LEVEL_OF_LOADING] = util.cast_float_or_none(trip.get(LEVEL_OF_LOADING))
                 trip_d[TEMPERATURE] = util.cast_float_or_none(trip.get(TEMPERATURE))
                 trip_d["distance"] = float(trip["distance"])
+                # optional given consumption [kWh], empty: calculated
+                for key in [CONSUMPTION_DRIVING, CONSUMPTION_IDLE]:
+                    value = (trip.get(key) or "").strip()
+                    trip_d[key] = util.cast_float_or_none(value) if value else None
+                    if value and (trip_d[key] is None or not math.isfinite(trip_d[key])
+                                  or (key == CONSUMPTION_IDLE and trip_d[key] < 0)):
+                        raise ValueError(f"Invalid {key} '{value}' in trip of rotation "
+                                         f"{trip['rotation_id']} departing at "
+                                         f"{trip['departure_time']}")
                 self.trip_data.append(trip_d)
         util.save_input_file(file_path, self.args)
         return self
@@ -274,7 +289,15 @@ class DataContainer:
         :param data: data containing vehicle_types
         :type data: dict
         :return: DataContainer containing vehicle types
+        :raises ValueError: if a vehicle type has no mileage
         """
+        # mileage is needed for every trip without given consumption_driving, e.g. depot trips
+        for vehicle_type, charging_types in data.items():
+            for charging_type, vehicle_info in charging_types.items():
+                if vehicle_info.get("mileage") is None:
+                    raise ValueError(f"Vehicle type {vehicle_type} with charging type "
+                                     f"{charging_type} has no mileage. Provide a constant "
+                                     f"mileage in kWh/km or the path to a consumption table.")
         self.vehicle_types_data = data
         return self
 
