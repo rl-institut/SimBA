@@ -633,6 +633,8 @@ class Schedule:
             idle_consumption, idle_delta_soc = get_idle_consumption(trip, next_trip, v_info)
 
             # set trip attributes
+            trip.consumption_driving = driving_consumption
+            trip.consumption_idle = idle_consumption
             trip.consumption = driving_consumption + idle_consumption
             trip.delta_soc = driving_delta_soc + idle_delta_soc
 
@@ -641,6 +643,8 @@ class Schedule:
 
         # last trip of the rotation has no idle consumption
         trip.consumption = self.calculate_trip_consumption(trip)
+        trip.consumption_driving = trip.consumption
+        trip.consumption_idle = 0
         rotation.consumption += trip.consumption
 
         return rotation.consumption
@@ -656,6 +660,12 @@ class Schedule:
         """
         vehicle_type = trip.rotation.vehicle_type
         vehicle_info = self.vehicle_types[vehicle_type][trip.rotation.charging_type]
+        # driving consumption given in trips input: skip calculation
+        # (getattr: trips pickled before this attribute existed must still load)
+        if getattr(trip, "fixed_consumption_driving", None) is not None:
+            trip.consumption = trip.fixed_consumption_driving
+            trip.delta_soc = -trip.consumption / vehicle_info["capacity"]
+            return trip.consumption
         try:
             trip.consumption, trip.delta_soc = self.consumption_calculator(
                 distance=trip.distance,
@@ -1530,6 +1540,11 @@ def get_idle_consumption(first_trip: Trip, second_trip: Trip, vehicle_info: dict
     :rtype: float, float
     """
     capacity = vehicle_info["capacity"]
+    # given idle consumption belongs to the break before the next input trip
+    fixed_idle = getattr(first_trip, "fixed_consumption_idle", None)
+    if fixed_idle is not None and not getattr(second_trip, "generated", False):
+        return fixed_idle, -fixed_idle / capacity
+
     idle_cons_spec = vehicle_info.get("idle_consumption", 0)
     if idle_cons_spec < 0:
         logging.warning("Specific idle consumption is negative. This would charge the vehicle. "
