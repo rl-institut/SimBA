@@ -79,3 +79,17 @@ class TestDataContainer:
         warnings = [r for r in caplog.records if "consumption" in r.getMessage()]
         assert len(warnings) == 1
         assert data_container.trip_data[0]["consumption_driving"] is None
+
+    def test_add_vehicle_types_requires_mileage(self):
+        data_container = simba.data_container.DataContainer()
+        vehicle_types = {"AB": {"oppb": {"capacity": 150, "mileage": 1.2},
+                                "depb": {"capacity": 250, "mileage": "consumption.csv"}}}
+        data_container.add_vehicle_types(vehicle_types)
+        assert data_container.vehicle_types_data == vehicle_types
+        # missing mileage: error names vehicle type and charging type
+        vehicle_types["AB"]["depb"].pop("mileage")
+        with pytest.raises(ValueError, match="AB.*depb"):
+            data_container.add_vehicle_types(vehicle_types)
+        vehicle_types["AB"]["depb"]["mileage"] = None
+        with pytest.raises(ValueError, match="AB.*depb"):
+            data_container.add_vehicle_types(vehicle_types)

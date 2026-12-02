@@ -289,7 +289,15 @@ class DataContainer:
         :param data: data containing vehicle_types
         :type data: dict
         :return: DataContainer containing vehicle types
+        :raises ValueError: if a vehicle type has no mileage
         """
+        # mileage is needed for every trip without given consumption_driving, e.g. depot trips
+        for vehicle_type, charging_types in data.items():
+            for charging_type, vehicle_info in charging_types.items():
+                if vehicle_info.get("mileage") is None:
+                    raise ValueError(f"Vehicle type {vehicle_type} with charging type "
+                                     f"{charging_type} has no mileage. Provide a constant "
+                                     f"mileage in kWh/km or the path to a consumption table.")
         self.vehicle_types_data = data
         return self
 
