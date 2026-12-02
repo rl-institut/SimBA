@@ -9,6 +9,7 @@ import warnings
 
 from simba import util
 from simba.costs import calculate_costs
+from simba.data_container import DataContainer
 from simba.simulate import simulate, modes_simulation
 from tests.helpers import record_strategy_options
 from tests.test_example import adjust_paths
@@ -448,15 +449,35 @@ class TestSimulate:
         args.output_path = tmp_path
         args.show_plots = False
         args.create_trips_in_report = True
+        # vehicle types with idle consumption
+        vehicle_types = DataContainer.get_json_from_file(args.vehicle_types_path, "vehicle types")
+        for v_type in vehicle_types.values():
+            for v_info in v_type.values():
+                v_info["idle_consumption"] = 2
+        vehicle_types_path = tmp_path / "vehicle_types.json"
+        vehicle_types_path.write_text(json.dumps(vehicle_types), encoding="utf-8")
+        args.vehicle_types_path = vehicle_types_path
 
         # simulate base scenario, report generates new trips.csv in (tmp) output
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            simulate(args)
-        # new simulation with generated trips.csv
+            schedule_1, _ = simulate(args)
+        trips_path = tmp_path / "report_1/trips.csv"
+        with open(trips_path, encoding="utf-8") as f:
+            header = DictReader(f).fieldnames
+        assert "consumption_driving" in header and "consumption_idle" in header
+        assert "consumption" not in header
+
+        # new simulation with generated trips.csv: same consumption for every trip
         args = self.get_args()
-        args.input_schedule = tmp_path / "report_1/trips.csv"
-        simulate(args)
+        args.input_schedule = trips_path
+        args.vehicle_types_path = vehicle_types_path
+        schedule_2, _ = simulate(args)
+        assert schedule_1.rotations.keys() == schedule_2.rotations.keys()
+        for rot_id, rot_1 in schedule_1.rotations.items():
+            rot_2 = schedule_2.rotations[rot_id]
+            assert rot_2.consumption == pytest.approx(rot_1.consumption)
+            assert [t.consumption for t in rot_2.trips] == [t.consumption for t in rot_1.trips]
 
     def test_pickle(self, tmp_path):
         # create pickle in report
