@@ -80,12 +80,16 @@ class DataContainer:
                 # optional given consumption [kWh], empty: calculated
                 for key in [CONSUMPTION_DRIVING, CONSUMPTION_IDLE]:
                     value = (trip.get(key) or "").strip()
-                    trip_d[key] = util.cast_float_or_none(value) if value else None
-                    if value and (trip_d[key] is None or not math.isfinite(trip_d[key])
-                                  or (key == CONSUMPTION_IDLE and trip_d[key] < 0)):
-                        raise ValueError(f"Invalid {key} '{value}' in trip of rotation "
-                                         f"{trip['rotation_id']} departing at "
-                                         f"{trip['departure_time']}")
+                    if value:
+                        trip_d[key] = util.cast_float_or_none(value)
+                        # float() also accepts 'nan' and 'inf': reject them as well
+                        if (trip_d[key] is None or not math.isfinite(trip_d[key])
+                                or (key == CONSUMPTION_IDLE and trip_d[key] < 0)):
+                            raise ValueError(f"Invalid {key} '{value}' in trip of rotation "
+                                             f"{trip['rotation_id']} departing at "
+                                             f"{trip['departure_time']}")
+                    else:
+                        trip_d[key] = None
                 self.trip_data.append(trip_d)
         util.save_input_file(file_path, self.args)
         return self

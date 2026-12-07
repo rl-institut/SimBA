@@ -626,25 +626,23 @@ class Schedule:
         rotation.trips = list(sorted(rotation.trips, key=lambda trip: trip.arrival_time))
         trip = rotation.trips[0]
         for next_trip in rotation.trips[1:]:
-            # get consumption due to driving
-            driving_consumption = self.calculate_trip_consumption(trip)
-            driving_delta_soc = trip.delta_soc
+            # get consumption due to driving (sets consumption_driving and delta_soc)
+            self.calculate_trip_consumption(trip)
             # get idle consumption of the next break time
             idle_consumption, idle_delta_soc = get_idle_consumption(trip, next_trip, v_info)
 
             # set trip attributes
-            trip.consumption_driving = driving_consumption
             trip.consumption_idle = idle_consumption
-            trip.consumption = driving_consumption + idle_consumption
-            trip.delta_soc = driving_delta_soc + idle_delta_soc
+            trip.consumption = trip.consumption_driving + idle_consumption
+            trip.delta_soc += idle_delta_soc
 
-            rotation.consumption += driving_consumption + idle_consumption
+            rotation.consumption += trip.consumption
             trip = next_trip
 
         # last trip of the rotation has no idle consumption
-        trip.consumption = self.calculate_trip_consumption(trip)
-        trip.consumption_driving = trip.consumption
+        self.calculate_trip_consumption(trip)
         trip.consumption_idle = 0
+        trip.consumption = trip.consumption_driving
         rotation.consumption += trip.consumption
 
         return rotation.consumption
@@ -661,13 +659,12 @@ class Schedule:
         vehicle_type = trip.rotation.vehicle_type
         vehicle_info = self.vehicle_types[vehicle_type][trip.rotation.charging_type]
         # driving consumption given in trips input: skip calculation
-        # (getattr: trips pickled before this attribute existed must still load)
-        if getattr(trip, "fixed_consumption_driving", None) is not None:
-            trip.consumption = trip.fixed_consumption_driving
-            trip.delta_soc = -trip.consumption / vehicle_info["capacity"]
-            return trip.consumption
+        if trip.fixed_consumption_driving is not None:
+            trip.consumption_driving = trip.fixed_consumption_driving
+            trip.delta_soc = -trip.consumption_driving / vehicle_info["capacity"]
+            return trip.consumption_driving
         try:
-            trip.consumption, trip.delta_soc = self.consumption_calculator(
+            trip.consumption_driving, trip.delta_soc = self.consumption_calculator(
                 distance=trip.distance,
                 vehicle_type=trip.rotation.vehicle_type,
                 vehicle_info=vehicle_info,
@@ -679,7 +676,7 @@ class Schedule:
             raise Exception(
                 'To calculate consumption, a consumption object needs to be constructed'
                 ' and linked to the Schedule.').with_traceback(e.__traceback__)
-        return trip.consumption
+        return trip.consumption_driving
 
     def get_departure_of_first_trip(self):
         """ Finds earliest departure time among all rotations.
@@ -1541,8 +1538,8 @@ def get_idle_consumption(first_trip: Trip, second_trip: Trip, vehicle_info: dict
     """
     capacity = vehicle_info["capacity"]
     # given idle consumption belongs to the break before the next input trip
-    fixed_idle = getattr(first_trip, "fixed_consumption_idle", None)
-    if fixed_idle is not None and not getattr(second_trip, "generated", False):
+    fixed_idle = first_trip.fixed_consumption_idle
+    if fixed_idle is not None and not second_trip.generated:
         return fixed_idle, -fixed_idle / capacity
 
     idle_cons_spec = vehicle_info.get("idle_consumption", 0)
