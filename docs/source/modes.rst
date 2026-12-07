@@ -275,7 +275,7 @@ The functionality of the optimizer is controlled through the optimizer.cfg speci
    * - charging_curve
      - []
      - [[soc1, power1], [soc2, power2] ….] with SoC between 0-1 and power as positive float value
-     - Deprecated: as charging_curve_c_rate, but in kW, converted with the (overwritten) battery capacity. Must not be given together with charging_curve_c_rate
+     - As charging_curve_c_rate, but in kW (equally valid), converted with the (overwritten) battery capacity. Must not be given together with charging_curve_c_rate
    * - charging_power
      - 0
      - positive float value

@@ -1,5 +1,6 @@
 import sys
 import pytest
+import warnings
 
 import simba.data_container
 from simba import util
@@ -40,7 +41,9 @@ class TestDataContainer:
             "capacity": 300,
             "charging_curve": [[0, 150], [0.8, 150], [1, 30]],
             "discharge_curve": [[0, 60], [1, 60]]}}}
-        with pytest.warns(FutureWarning, match="charging_curve.*deprecated"):
+        # absolute vehicle type curves: regular input, no warning
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
             data_container = simba.data_container.DataContainer()
             data_container.add_vehicle_types(vehicle_types)
         v_info = data_container.vehicle_types_data["5"]["depb"]
@@ -62,14 +65,19 @@ class TestDataContainer:
 
     def test_station_battery_curves_converted_to_c_rate(self):
         stations = {
-            "A": {"battery": {"capacity": 100, "charging_curve": [[0, 50], [1, 50]],
-                              "discharge_curve": None}},
-            # no battery, unknown and 0 capacity: kept as given
+            # no battery, unknown and 0 capacity: kept as given, no warning
             "B": {"type": "deps"},
             "C": {"battery": {"charging_curve": [[0, 50], [1, 50]]}},
             "D": {"battery": {"capacity": 0, "charging_curve": [[0, 50], [1, 50]]}},
         }
-        with pytest.warns(FutureWarning, match="charging_curve.*deprecated"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            simba.data_container.DataContainer().add_stations(stations)
+        # absolute curve: deprecated, warning shows the converted curve
+        stations["A"] = {"battery": {"capacity": 100, "charging_curve": [[0, 50], [1, 50]],
+                                     "discharge_curve": None}}
+        match = r"battery at A.*deprecated.*\[\[0, 0\.5\], \[1, 0\.5\]\]"
+        with pytest.warns(FutureWarning, match=match):
             data_container = simba.data_container.DataContainer().add_stations(stations)
         stations = data_container.stations_data
         assert stations["A"]["battery"] == {

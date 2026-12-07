@@ -32,7 +32,8 @@ Template:
 - this changelog
 - charging curves as C-rate (kW per kWh capacity): `charging_curve_c_rate` / `discharge_curve_c_rate` for vehicle types and stationary batteries, and `charging_curve_c_rate` in the station optimizer config; absolute curves are converted on input (needs SpiceEV with C-rate charging curves)
 ### Changed
-- absolute `charging_curve` / `discharge_curve` (kW) deprecated: converted once on input with the given capacity, with a warning showing the converted curve; giving both forms aborts. Example data uses C-rate curves (rounded to two decimals: opportunity charging vehicle types and the example station battery charge up to 2 % differently than before)
+- absolute `charging_curve` / `discharge_curve` (kW) of vehicle types stay a regular input: converted to C-rate once on input with the given capacity, so the power scales with later capacity changes; giving both forms aborts
+- absolute `charging_curve` / `discharge_curve` (kW) of stationary batteries deprecated: converted once on input with the given capacity, with a warning showing the converted curve. The example station battery uses a C-rate curve (rounded: 0.17 C = 51 kW instead of 50 kW), the example vehicle types stay in kW (same results as before)
 - station optimizer `battery_capacity` keeps the C-rate of the charging curves: the charging power now scales with the overwritten capacity (before: same kW, other C-rate)
 - storage sizing re-runs start from the last optimized capacity instead of the given storage; later runs without sizing simulate the optimized storage
 - stationary storage with capacity 0 (input or optimized) means no storage: no storage costs (no `capex_fix`) and no storage in later runs

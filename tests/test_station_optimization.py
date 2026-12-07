@@ -8,6 +8,7 @@ import random
 import re
 import sys
 import shutil
+import warnings
 
 from simba import station_optimizer
 import simba.optimizer_util as opt_util
@@ -382,11 +383,12 @@ def test_optimizer_battery_capacity_keeps_c_rate(tmp_path):
     sopt.set_battery_and_charging_curves()
     assert vehicle_types["5"]["oppb"] == {"capacity": 50, "charging_curve_c_rate": [[0, 2], [1, 2]]}
 
-    # absolute curve from optimizer config: converted with overwritten capacity
+    # absolute curve from optimizer config: converted with overwritten capacity, no warning
     config_path = tmp_path / "optimizer.cfg"
     config_path.write_text("battery_capacity = 50\ncharging_curve = [[0, 150], [1, 150]]\n")
     sopt.config = opt_util.read_config(config_path)
-    with pytest.warns(FutureWarning, match="deprecated"):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
         sopt.set_battery_and_charging_curves()
     assert vehicle_types["5"]["oppb"]["charging_curve_c_rate"] == [[0, 3], [1, 3]]
 

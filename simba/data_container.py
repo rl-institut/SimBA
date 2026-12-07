@@ -5,6 +5,7 @@ import logging
 import datetime
 from pathlib import Path
 from typing import Dict, Iterator
+import warnings
 
 import pandas as pd
 from spice_ev.loading_curve import get_c_rate_points
@@ -256,8 +257,19 @@ class DataContainer:
             battery = station.get("battery")
             # unknown capacity: only absolute curves (checked by SpiceEV), 0: no storage
             if battery is not None and (battery.get("capacity") or 0) > 0:
-                convert_curves_to_c_rate(
-                    battery, battery["capacity"], f"stationary battery at {station_name}")
+                label = f"stationary battery at {station_name}"
+                # collect before conversion, which removes the absolute curves
+                absolute_curves = [name for name in ["charging_curve", "discharge_curve"]
+                                   if battery.get(name) is not None]
+                convert_curves_to_c_rate(battery, battery["capacity"], label)
+                # absolute battery curves deprecated (FutureWarning: shown to end users)
+                for name in absolute_curves:
+                    converted = ", ".join(
+                        f"[{soc:g}, {c:g}]" for soc, c in battery[f"{name}_c_rate"])
+                    warnings.warn(
+                        f"{label}: {name} (kW) is deprecated and was converted with capacity "
+                        f"{battery['capacity']:g} kWh to {name}_c_rate [{converted}]: power now "
+                        f"scales with capacity. Use {name}_c_rate instead.", FutureWarning)
         self.stations_data = data
         return self
 
@@ -366,12 +378,11 @@ def convert_curves_to_c_rate(obj, capacity, label):
     :type obj: dict
     :param capacity: capacity in kWh
     :type capacity: float
-    :param label: name of vehicle type or battery for warnings and errors (both or no charging
-        curve given)
+    :param label: name of vehicle type or battery for errors (both or no charging curve given)
     :type label: str
     """
     for name in ["charging_curve", "discharge_curve"]:
-        # absolute curve converted with a deprecation warning
+        # absolute curve (kW) converted with the given capacity
         c_rate_points = get_c_rate_points(obj, capacity, name, label)
         obj.pop(name, None)
         obj.pop(f"{name}_c_rate", None)
