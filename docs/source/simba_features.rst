@@ -81,8 +81,8 @@ calculated costs also result from weights other than 1, virtual costs (only in t
 
 **Optimized storage capacity.** If ``stationary_storage_sizing`` is active at a station, the optimized capacity is
 written to the station's battery after the simulation. The :ref:`cost_calculation` (stationary storage costs) and the
-report use it. Later modes that simulate again start from the battery given in the :ref:`electrified_stations` and
-either optimize it again or, without sizing, use the given capacity. An optimized capacity of 0 kWh means no storage
+report use it. Later modes that simulate again use the optimized capacity with the same C-rate charging curve, or
+optimize it again starting from it. An optimized capacity of 0 kWh means no storage
 for good: the cost calculation treats the station as without storage (no ``capex_fix``) and later runs create no
 storage there. A battery with capacity 0 in the :ref:`electrified_stations` is treated the same way.
 

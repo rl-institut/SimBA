@@ -1,0 +1,43 @@
+{
+    "AB": {  // vehicle_type
+        "depb": {  // charging_type
+            "name": "articulated bus - depot charging",  // long name
+            "capacity": 250,  // battery capacity in kWh
+            "charging_curve_c_rate": [[0, 0.6], [0.8, 0.6], [1, 0.06]],  // charging curve [SoC, C-rate]: same as example vehicle types in kW (vehicle_types_constant_mileage.json)
+            "min_charging_power": 0,  // min charging power in KW
+            "v2g": false,  // Is vehicle capable of vehicle to grid?
+            "mileage": 1.8,  // mileage in kWh/km or link to consumption.csv
+            "battery_efficiency": 0.95,  // optional. default: 0.95
+            "idle_consumption" : 0.0 // [kWh/h] consumption while standing during a rotation
+        },
+        "oppb": {
+            "name": "articulated bus - opportunity charging",
+            "capacity": 150,
+            "charging_curve_c_rate": [[0, 3.3333333333333335], [0.8, 3.3333333333333335], [1, 0.16666666666666666]],
+            "min_charging_power": 0,
+            "v2g": false,
+            "mileage": 1.7,
+            "idle_consumption" : 0.0
+        }
+    },
+    "SB": {
+        "depb": {
+            "name": "solo bus - depot charging",
+            "capacity": 250,
+            "charging_curve_c_rate": [[0, 0.6], [0.8, 0.6], [1, 0.06]],
+            "min_charging_power": 0,
+            "v2g": false,
+            "mileage": 1.2,
+            "idle_consumption" : 0.0
+        },
+        "oppb": {
+            "name": "solo bus - opportunity charging",
+            "capacity": 150,
+            "charging_curve_c_rate": [[0, 3.3333333333333335], [0.8, 3.3333333333333335], [1, 0.16666666666666666]],
+            "min_charging_power": 0,
+            "v2g": false,
+            "mileage": 1.1,
+            "idle_consumption" : 0.0
+        }
+    }
+}
