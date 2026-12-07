@@ -117,7 +117,7 @@ class TestSimulate:
         with open(example_path / "electrified_stations/electrified_stations_depot.json") as f:
             stations = util.uncomment_json_file(f)
         stations["Station-0"]["battery"] = {
-            "charging_curve": [[0, 50], [1, 50]], "capacity": capacity, "soc": 0}
+            "charging_curve_c_rate": [[0, 0.5], [1, 0.5]], "capacity": capacity, "soc": 0}
         stations_path = tmp_path / "electrified_stations.json"
         stations_path.write_text(json.dumps(stations))
         objective = json.loads((example_path / "configs/oemof_objective.json").read_text())
@@ -150,15 +150,20 @@ class TestSimulate:
         cost_params = json.loads((example_path / "costs/cost_params.json").read_text())
         costs = calculate_costs(cost_params, scenario, schedule, args)
         assert costs.costs_per_gc["Station-0"]["c_stat_storage"] == pytest.approx(1 + capacity)
-        # re-run (later modes): sized again from given storage (same C-rate), same result
+        # re-run (later modes): sized again from last result (same C-rate), same result
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             scenario = schedule.run(args)
-        assert scenario.strat.strat_deps.storage_capacities["Station-0 storage"] == (
-            pytest.approx(capacity, rel=1e-3))
-        # re-run without sizing: given capacity simulated and used by costs
-        schedule.run(args, mode="greedy")
-        assert schedule.stations["Station-0"]["battery"]["capacity"] == 100
+        first_capacity, capacity = (
+            capacity, scenario.strat.strat_deps.storage_capacities["Station-0 storage"])
+        assert capacity == pytest.approx(first_capacity, rel=1e-3)
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == pytest.approx(capacity)
+        # re-run without sizing: optimized storage simulated, C-rate kept
+        scenario = schedule.run(args, mode="greedy")
+        battery = scenario.components.batteries["Station-0 storage"]
+        assert battery.capacity == pytest.approx(capacity)
+        assert battery.loading_curve.max_power == pytest.approx(0.5 * capacity)
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == pytest.approx(capacity)
 
     @staticmethod
     def assert_no_storage_costs(schedule, scenario, args):

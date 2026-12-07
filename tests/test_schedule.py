@@ -53,6 +53,40 @@ class BasicSchedule:
 
 
 class TestSchedule(BasicSchedule):
+    def test_c_rate_same_as_absolute_curves(self):
+        # C-rate example data gives the same results as the equivalent absolute (kW) input
+        sched, scen, args = self.basic_run()
+        battery = scen.components.batteries["Station-0 storage"]
+        assert battery.loading_curve.max_power == pytest.approx(0.17 * 300)
+        assert "charging_curve" not in sched.vehicle_types["AB"]["oppb"]
+
+        args.vehicle_types_path = file_root / "vehicle_types_absolute.json"
+        with open(args.electrified_stations_path, encoding="utf-8") as f:
+            stations = util.uncomment_json_file(f)
+        del stations["Station-0"]["battery"]["charging_curve_c_rate"]
+        stations["Station-0"]["battery"]["charging_curve"] = [[0, 51], [1, 51]]
+        with pytest.warns(FutureWarning, match="deprecated"):
+            data_container = DataContainer().fill_with_args(args)
+            util.resolve_csv_files(stations, args.data_dir)
+            data_container.add_stations(stations)
+        first_trip = min([t["arrival_time"] for t in data_container.trip_data])
+        data_container.trip_data = [t for t in data_container.trip_data
+                                    if t["arrival_time"] - first_trip < timedelta(hours=10)]
+        sched_abs, args = pre_simulation(args, data_container)
+        scen_abs = sched_abs.run(args)
+        for vt, charging_types in sched.vehicle_types.items():
+            for ct, v_info in charging_types.items():
+                curve_abs = sched_abs.vehicle_types[vt][ct]["charging_curve_c_rate"]
+                assert sum(curve_abs, []) == pytest.approx(sum(v_info["charging_curve_c_rate"], []))
+        assert scen_abs.components.batteries["Station-0 storage"].loading_curve.max_power == (
+            pytest.approx(battery.loading_curve.max_power))
+        for socs_abs, socs in zip(scen_abs.socs, scen.socs):
+            assert socs_abs == pytest.approx(socs)
+        for gc_name, load in scen.totalLoad.items():
+            assert scen_abs.totalLoad[gc_name] == pytest.approx(load)
+        for b_id, levels in scen.batteryLevels.items():
+            assert scen_abs.batteryLevels[b_id] == pytest.approx(levels)
+
     def test_allow_opp_charging(self):
         # test if the schedule properly skips charging events if the rotation is not allowed
         # to opportunity charge

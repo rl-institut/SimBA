@@ -268,10 +268,14 @@ The functionality of the optimizer is controlled through the optimizer.cfg speci
      - 0
      - positive float value
      - Optimizer overwrites vehicle battery capacities with this value. If the line is commented out or the value is 0, no overwriting takes place
+   * - charging_curve_c_rate
+     - []
+     - [[soc1, c_rate1], [soc2, c_rate2] ….] with SoC between 0-1 and C-rate (kW per kWh capacity) as positive float value
+     - Optimizer overwrites vehicle charging curve with this value. If the line is commented out or the value is [], no overwriting takes place. The vehicle charging curves keep their C-rate when battery_capacity is overwritten, so the charging power scales with the capacity
    * - charging_curve
      - []
      - [[soc1, power1], [soc2, power2] ….] with SoC between 0-1 and power as positive float value
-     - Optimizer overwrites vehicle charging curve with this value. If the line is commented out or the value is [], no overwriting takes place
+     - Deprecated: as charging_curve_c_rate, but in kW, converted with the (overwritten) battery capacity. Must not be given together with charging_curve_c_rate
    * - charging_power
      - 0
      - positive float value

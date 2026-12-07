@@ -3,7 +3,7 @@
         "depb": {  // charging_type
             "name": "articulated bus - depot charging",  // long name
             "capacity": 250,  // battery capacity in kWh
-            "charging_curve": [[0, 150], [0.8, 150], [1, 15]],  // charging curve [SoC, kW]
+            "charging_curve_c_rate": [[0, 0.6], [0.8, 0.6], [1, 0.06]],  // charging curve [SoC, C-rate in kW per kWh capacity]. Absolute charging_curve [SoC, kW] is deprecated, but still accepted
             "min_charging_power": 0,  // min charging power in KW
             "v2g": false,  // Is vehicle capable of vehicle to grid?
             "mileage": "data/examples/consumption/energy_consumption_example.csv",  // mileage in kWh/km or link to consumption.csv
@@ -13,7 +13,7 @@
         "oppb": {
             "name": "articulated bus - opportunity charging",
             "capacity": 150,
-            "charging_curve": [[0, 500], [0.8, 500], [1, 25]],
+            "charging_curve_c_rate": [[0, 3.33], [0.8, 3.33], [1, 0.17]],
             "min_charging_power": 0,
             "v2g": false,
             "mileage": "data/examples/consumption/energy_consumption_example.csv",
@@ -24,7 +24,7 @@
         "depb": {
             "name": "solo bus - depot charging",
             "capacity": 250,
-            "charging_curve": [[0, 150], [0.8, 150], [1, 15]],
+            "charging_curve_c_rate": [[0, 0.6], [0.8, 0.6], [1, 0.06]],
             "min_charging_power": 0,
             "v2g": false,
             "mileage": 1.2,
@@ -33,7 +33,7 @@
         "oppb": {
             "name": "solo bus - opportunity charging",
             "capacity": 150,
-            "charging_curve": [[0, 500], [0.8, 500], [1, 25]],
+            "charging_curve_c_rate": [[0, 3.33], [0.8, 3.33], [1, 0.17]],
             "min_charging_power": 0,
             "v2g": false,
             "mileage": 1.1,
