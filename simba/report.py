@@ -654,7 +654,7 @@ def plot_gc_power_timeseries(extended_plots_path, scenario, schedule, args):
                 twin_price.tick_params(axis="y", colors=next_color)
                 twin_price.set_ylabel(_("price [ct/kWh]"))
                 # add dummy values to primary axis for legend
-                ax.plot([], [], next_color, linestyle="dashdot", label=_(header))
+                ax.plot([], [], color=next_color, linestyle="dashdot", label=_(header))
             elif header == "bat. stored energy [kWh]":
                 has_battery_column = True
                 twin_bat = ax.twinx()
@@ -666,7 +666,7 @@ def plot_gc_power_timeseries(extended_plots_path, scenario, schedule, args):
                 twin_bat.tick_params(axis="y", colors=next_color)
                 twin_bat.set_ylabel(_("stored battery energy [kWh]"))
                 # add dummy values to primary axis for legend
-                ax.plot([], [], next_color, linestyle="dashdot", label=_(header))
+                ax.plot([], [], color=next_color, linestyle="dashdot", label=_(header))
             else:
                 # normal plot (no price or battery)
                 ax.plot(time_values, header_values, label=_(header))
