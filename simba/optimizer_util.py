@@ -80,6 +80,7 @@ class OptimizerConfig:
         self.charge_eff = None
         self.battery_capacity = None
         self.charging_curve = None
+        self.charging_curve_c_rate = None
         self.charging_power = None
         self.min_soc = 0
 
@@ -147,6 +148,7 @@ def read_config(config_path):
 
     :param config_path: path to file
     :type config_path: str
+    :raises ValueError: if charging_curve and charging_curve_c_rate are both given
     :return: configuration
     :rtype: simba.optimizer_util.OptimizerConfig
     """
@@ -181,9 +183,11 @@ def read_config(config_path):
     conf.battery_capacity = default.getfloat("battery_capacity", 0)
     if conf.battery_capacity == 0:
         conf.battery_capacity = None
-    conf.charging_curve = json.loads(default.get("charging_curve", "[]"))
-    if not conf.charging_curve:
-        conf.charging_curve = None
+    conf.charging_curve = json.loads(default.get("charging_curve", "[]")) or None
+    conf.charging_curve_c_rate = json.loads(default.get("charging_curve_c_rate", "[]")) or None
+    if conf.charging_curve is not None and conf.charging_curve_c_rate is not None:
+        raise ValueError(
+            "optimizer config: give either charging_curve or charging_curve_c_rate, not both")
     conf.charging_power = default.getfloat("charging_power", 0)
     if conf.charging_power == 0:
         conf.charging_power = None
@@ -614,7 +618,7 @@ def toolbox_to_pickle(name, sched, scen, args):
 
 
 def charging_curve_to_soc_over_time(
-        charging_curve, capacity, final_value: float, max_charge_from_grid=float('inf'),
+        charging_curve_c_rate, capacity, final_value: float, max_charge_from_grid=float('inf'),
         time_step=0.1, efficiency=1, eps=0.001, logger: logging.Logger = None):
     """ Create charging curve as np.array with soc and time as two columns of an np.array.
 
@@ -622,9 +626,9 @@ def charging_curve_to_soc_over_time(
     :type logger: logging.Logger
     :param eps: smallest normalized power, where charging curve will stop
     :type eps: float
-    :param charging_curve: the charging curve with power in kw over soc
-    :type charging_curve: list(float,float)
-    :param capacity: capacity of the vehicle in kwh
+    :param charging_curve_c_rate: the charging curve with power in C (kW per kWh) over soc
+    :type charging_curve_c_rate: list(float,float)
+    :param capacity: capacity of the vehicle in kwh, to normalize max_charge_from_grid
     :type capacity: float
     :param final_value: soc value to which the curve is simulated
     :type final_value: float
@@ -638,7 +642,7 @@ def charging_curve_to_soc_over_time(
     :rtype: np.array of shape (n, 2)
     """
     # simple numeric creation of power over time --> to energy over time
-    normalized_curve = np.array([[soc, power / capacity] for soc, power in charging_curve])
+    normalized_curve = np.array(charging_curve_c_rate, dtype=float)
     soc = 0
     charge_time = 0
     socs = []

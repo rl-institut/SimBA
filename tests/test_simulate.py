@@ -4,10 +4,16 @@ import json
 import logging
 from pathlib import Path
 import pytest
+import sys
 import warnings
 
+from spice_ev.report import aggregate_timeseries
+
 from simba import util
+from simba.costs import calculate_costs
 from simba.simulate import simulate, modes_simulation
+from tests.helpers import record_strategy_options
+from tests.test_example import adjust_paths
 
 root_path = Path(__file__).parent.parent
 example_path = root_path / "data/examples"
@@ -48,6 +54,199 @@ class TestSimulate:
         # Get the parser from util. This way the test is directly coupled to the parser arguments
         args = self.get_args()
         simulate(args)
+
+    def test_oemof_objective(self, caplog, tmp_path, monkeypatch):
+        # example config: oemof_solph uses the objective file and rates from cost_params.json
+        pytest.importorskip("oemof.solph")
+        cfg_path = tmp_path / "simba.cfg"
+        cfg_path.write_text(adjust_paths(
+            (example_path / "configs/oemof_strategy.cfg").read_text(), tmp_path))
+        monkeypatch.setattr(sys, "argv", ["foo", "--config", str(cfg_path)])
+        args = util.get_args()
+        args.output_directory_input = tmp_path
+        with caplog.at_level(logging.INFO), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            simulate(args)
+        messages = [r.getMessage() for r in caplog.records]
+        # effective settings of depot from objective file
+        assert any(m.startswith("oemof_objective: GC Station-0 settings") for m in messages)
+        # RLM, MV: 7.7 procurement + 2.32 commodity + 1.237 levies + 1.32 concession fee
+        # + 2.05 electricity tax = 14.627 ct/kWh
+        assert any(m.startswith("oemof: GC Station-0:") and "energy price 0.1463 €/kWh" in m
+                   for m in messages)
+        # grid connection rate computed by SimBA (MV: 158.3 €/kW / 50 a)
+        assert any(m.startswith("oemof: GC Station-0:") and "grid connection 3.17 €/kW·a" in m
+                   for m in messages)
+        # objective file saved with input files
+        assert (tmp_path / "oemof_objective.json").exists()
+
+    def test_oemof_variable_prices(self, caplog, tmp_path, monkeypatch):
+        # variable_*: price CSV of the depot drives the optimization
+        pytest.importorskip("oemof.solph")
+        with open(example_path / "electrified_stations/electrified_stations_depot.json") as f:
+            stations = util.uncomment_json_file(f)
+        stations["Station-0"]["price_csv"] = {
+            "csv_file": str(example_path / "costs/price_timeseries_extended.csv"),
+            "procurement_column": "procurement", "virtual_column": "virtual"}
+        stations_path = tmp_path / "electrified_stations.json"
+        stations_path.write_text(json.dumps(stations))
+        objective = json.loads((example_path / "configs/oemof_objective.json").read_text())
+        objective["electricity_costs_method"]["value"] = "variable_wo_plw"
+        objective.pop("gc_overrides", None)
+        objective_path = tmp_path / "objective.json"
+        objective_path.write_text(json.dumps(objective))
+        cfg_path = tmp_path / "simba.cfg"
+        cfg_path.write_text(adjust_paths(
+            (example_path / "configs/oemof_strategy.cfg").read_text(), tmp_path))
+        monkeypatch.setattr(sys, "argv", ["foo", "--config", str(cfg_path)])
+        args = util.get_args()
+        args.output_directory_input = tmp_path
+        args.electrified_stations_path = stations_path
+        args.oemof_objective_path = objective_path
+        args.mode = []
+        with caplog.at_level(logging.INFO), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            simulate(args)
+        messages = [r.getMessage() for r in caplog.records]
+        # optimization and cost calculation methods, commodity filled from cost params
+        assert any(m.startswith("oemof: GC Station-0:")
+                   and "variable_wo_plw (cost calculation fixed_w_plw)" in m
+                   and "price series with procurement, fixed commodity" in m for m in messages)
+
+    def get_storage_sizing_args(self, tmp_path, monkeypatch, capacity=100, sizing=None):
+        # oemof config with storage sizing (weight 1) and a battery at depot Station-0
+        pytest.importorskip("oemof.solph")
+        with open(example_path / "electrified_stations/electrified_stations_depot.json") as f:
+            stations = util.uncomment_json_file(f)
+        stations["Station-0"]["battery"] = {
+            "charging_curve_c_rate": [[0, 0.5], [1, 0.5]], "capacity": capacity, "soc": 0}
+        stations_path = tmp_path / "electrified_stations.json"
+        stations_path.write_text(json.dumps(stations))
+        objective = json.loads((example_path / "configs/oemof_objective.json").read_text())
+        objective["stationary_storage_sizing"].update(
+            dict({"weight": 1, "max_capacity_kWh": 1000}, **(sizing or dict())))
+        objective.pop("gc_overrides", None)
+        objective_path = tmp_path / "objective.json"
+        objective_path.write_text(json.dumps(objective))
+        cfg_path = tmp_path / "simba.cfg"
+        cfg_path.write_text(adjust_paths(
+            (example_path / "configs/oemof_strategy.cfg").read_text(), tmp_path))
+        monkeypatch.setattr(sys, "argv", ["foo", "--config", str(cfg_path)])
+        args = util.get_args()
+        args.output_directory_input = tmp_path
+        args.electrified_stations_path = stations_path
+        args.oemof_objective_path = objective_path
+        args.mode = []
+        return args
+
+    def test_oemof_storage_sizing(self, tmp_path, monkeypatch):
+        # optimized storage capacity is written to the station, costs use it
+        args = self.get_storage_sizing_args(tmp_path, monkeypatch)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            schedule, scenario = simulate(args)
+        capacity = scenario.strat.strat_deps.storage_capacities["Station-0 storage"]
+        assert capacity != pytest.approx(100)
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == pytest.approx(capacity)
+        # cost calculation: capex_fix + capex_per_kWh * optimized capacity
+        cost_params = json.loads((example_path / "costs/cost_params.json").read_text())
+        costs = calculate_costs(cost_params, scenario, schedule, args)
+        assert costs.costs_per_gc["Station-0"]["c_stat_storage"] == pytest.approx(1 + capacity)
+        # re-run (later modes): sized again from last result (same C-rate), same result
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            scenario = schedule.run(args)
+        first_capacity, capacity = (
+            capacity, scenario.strat.strat_deps.storage_capacities["Station-0 storage"])
+        assert capacity == pytest.approx(first_capacity, rel=1e-3)
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == pytest.approx(capacity)
+        # re-run without sizing: optimized storage simulated, C-rate kept
+        scenario = schedule.run(args, mode="greedy")
+        battery = scenario.components.batteries["Station-0 storage"]
+        assert battery.capacity == pytest.approx(capacity)
+        assert battery.loading_curve.max_power == pytest.approx(0.5 * capacity)
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == pytest.approx(capacity)
+
+    @staticmethod
+    def assert_no_storage_costs(schedule, scenario, args):
+        cost_params = json.loads((example_path / "costs/cost_params.json").read_text())
+        costs = calculate_costs(cost_params, scenario, schedule, args)
+        for key in ["c_stat_storage", "c_stat_storage_annual", "c_maint_stat_storage_annual"]:
+            assert costs.costs_per_gc["Station-0"][key] == 0
+
+    def test_oemof_storage_sizing_zero_is_final(self, tmp_path, monkeypatch, caplog):
+        # sizing result 0 kWh: no storage costs, later runs without storage
+        args = self.get_storage_sizing_args(tmp_path, monkeypatch, sizing={"max_capacity_kWh": 0})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            schedule, scenario = simulate(args)
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == 0
+        self.assert_no_storage_costs(schedule, scenario, args)
+        # reports of the sizing run: no battery columns (plots and timeseries without storage)
+        header = aggregate_timeseries(scenario, "Station-0")["header"]
+        assert not [h for h in header if "bat" in h]
+        # sizing again: GC without storage (SpiceEV warnings only passed on at log level debug)
+        caplog.set_level(logging.DEBUG)
+        caplog.clear()
+        with pytest.warns(UserWarning, match="Station-0.*no stationary storage"):
+            scenario = schedule.run(args)
+        assert scenario.components.batteries == dict()
+        assert len([r for r in caplog.records if r.levelno == logging.INFO
+                    and "Station-0" in r.getMessage() and "capacity 0" in r.getMessage()]) == 1
+        # run without sizing: still no storage
+        scenario = schedule.run(args, mode="greedy")
+        assert scenario.components.batteries == dict()
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == 0
+        self.assert_no_storage_costs(schedule, scenario, args)
+
+    def test_zero_capacity_storage_in_input(self, tmp_path, monkeypatch, caplog):
+        # battery with capacity 0 in electrified stations: no storage
+        args = self.get_storage_sizing_args(tmp_path, monkeypatch, capacity=0)
+        caplog.set_level(logging.DEBUG)
+        with pytest.warns(UserWarning, match="Station-0.*no stationary storage"):
+            schedule, scenario = simulate(args)
+        assert scenario.components.batteries == dict()
+        assert any(r.levelno == logging.INFO and "Station-0" in r.getMessage()
+                   and "capacity 0" in r.getMessage() for r in caplog.records)
+        assert schedule.stations["Station-0"]["battery"]["capacity"] == 0
+        self.assert_no_storage_costs(schedule, scenario, args)
+
+    def test_oemof_objective_rates_missing_logged(self, caplog, tmp_path, monkeypatch):
+        # strategy oemof_solph: rates missing in cost params are logged per station
+        pytest.importorskip("oemof.solph")
+        cost_params = json.loads((example_path / "costs/cost_params.json").read_text())
+        del cost_params["stationary_storage"]
+        cost_params["default_grid_operator"]["gc"]["MV"].pop("capex_gc_per_kW")
+        cost_params_path = tmp_path / "cost_params.json"
+        cost_params_path.write_text(json.dumps(cost_params))
+        cfg_path = tmp_path / "simba.cfg"
+        cfg_path.write_text(adjust_paths(
+            (example_path / "configs/oemof_strategy.cfg").read_text(), tmp_path))
+        monkeypatch.setattr(sys, "argv", ["foo", "--config", str(cfg_path)])
+        args = util.get_args()
+        args.output_directory_input = tmp_path
+        args.cost_parameters_path = cost_params_path
+        args.mode = []
+        # objective file weights grid connection: missing rate aborts in SpiceEV
+        with caplog.at_level(logging.INFO), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with pytest.raises(Exception, match="Station-0.*grid_connection"):
+                args.propagate_mode_errors = True
+                simulate(args)
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("Station-0" in m and "rates left out" in m and "stationary_storage" in m
+                   and "capex_gc_per_kW" in m for m in messages)
+
+    def test_oemof_objective_rates_in_later_modes(self, monkeypatch):
+        # every SpiceEV run gets the capex rates, also re-runs of later modes
+        options = record_strategy_options(monkeypatch)
+        args = self.get_args()
+        args.mode = ["sim_greedy"]
+        simulate(args)
+        assert len(options) == 2
+        for opts in options:
+            assert opts["oemof_objective_rates"]["Station-0"]["grid_connection"] == (
+                pytest.approx(158.3 / 50))
 
     def test_mandatory_missing(self):
         mandatory_args = {

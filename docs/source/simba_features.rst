@@ -46,6 +46,40 @@ Charging simulation
 
 The charging simulation is carried out in the open source software `SpiceEV <https://github.com/rl-institut/spice_ev>`_, that is included in SimBA as a package. SimBA therefore uses SpiceEVs charging strategy "distributed", that allows to separate the charging strategy depending on the station type. The station types can be either depot charging station (deps) or opportunity charging station (opps). The charging strategy that is applied at depot and opportunity charging stations can be chosen in the config as "strategy_deps" respectively "strategy_opps", together with the strategy options. See the SpiceEV documentation for the description of all possible `strategies <https://spice-ev.readthedocs.io/en/latest/charging_strategies_incentives.html>`_ and  `options <https://spice-ev.readthedocs.io/en/latest/simulating_with_spiceev.html#strategy-options>`_.
 
+.. _oemof_solph_simba:
+
+Optimized charging with oemof_solph
+###################################
+
+With ``strategy_deps = oemof_solph``, SpiceEV plans the charging of the whole simulated period with a linear
+optimization that minimizes the annual costs the charging can influence, as selected and weighted in the
+:ref:`oemof_objective` file (``oemof_objective_path`` in the :ref:`config`). The optimization and its objective are
+described in the `SpiceEV documentation <https://spice-ev.readthedocs.io/en/latest/charging_strategies_incentives.html#oemof-solph>`_.
+An example is given in ``data/examples/configs/oemof_strategy.cfg``.
+
+**Interplay with distributed.** SimBA runs SpiceEV's strategy distributed, oemof_solph is its depot strategy.
+It only knows the depots, and all :ref:`electrified_stations` must be depots (type "deps"): oemof_solph can't plan
+charging at opportunity stations, SpiceEV aborts otherwise. oemof_solph aborts as well if a vehicle would reach a
+negative SoC even when charging with full power at every depot stay, so rotations with negative SoC have to be removed
+or changed beforehand (e.g. with a rotation filter). SimBA passes the cost parameters, the time windows, and per
+station the information SpiceEV can't derive itself: the capex rates of grid connection and stationary storage (see
+:ref:`cost_params`) and which components (procurement, commodity) the price time series of the station contains. This
+is done for every simulation run, including the runs of later modes.
+
+**Optimization vs. cost calculation.** ``electricity_costs_method`` in the :ref:`oemof_objective` file defines the
+energy prices and the relevant peak of the optimization, ``cost_calculation_method_deps`` in the :ref:`config` the
+method of the :ref:`cost_calculation` after the simulation. Both are independent, e.g. optimizing with variable_w_plw
+and evaluating with fixed_w_plw is possible. Both are logged per station. Differences between objective value and
+calculated costs also result from weights other than 1, virtual costs (only in the optimization), the value added tax
+(not in the optimization) and the billing assumptions made before the optimization.
+
+**Optimized storage capacity.** If ``stationary_storage_sizing`` is active at a station, the optimized capacity is
+written to the station's battery after the simulation. The :ref:`cost_calculation` (stationary storage costs) and the
+report use it. Later modes that simulate again use the optimized capacity with the same C-rate charging curve, or
+optimize it again starting from it. An optimized capacity of 0 kWh means no storage
+for good: the cost calculation treats the station as without storage (no ``capex_fix``) and later runs create no
+storage there. A battery with capacity 0 in the :ref:`electrified_stations` is treated the same way.
+
 .. _generate_report:
 
 Generate report

@@ -74,6 +74,8 @@ class Schedule:
         self.original_rotations = None
         self.station_data = None
         self.time_windows = None
+        # price components in the price signal per GC (set in generate_scenario)
+        self.price_components = dict()
 
         # numeric charging curves for min standing time, set by fixed_recharge vehicle assignment
         self.recharge_curves = None
@@ -250,6 +252,18 @@ class Schedule:
         assert all([rot.vehicle_id is not None for rot in self.rotations.values()])
         assert mode in spice_ev.strategy.STRATEGIES
         scenario = self.generate_scenario(args)
+        # strategy options: args, capex rates and price components for strategy oemof_solph
+        # import here: simba.costs imports simba.schedule
+        from simba.costs import get_oemof_objective_rates
+        options = vars(args).copy()
+        cost_params = self.data_container.cost_parameters_data if self.data_container else {}
+        # left out rates only logged if oemof_solph is used
+        strategy_deps = str(options.get("strategy_deps")).lower()
+        uses_oemof = mode == "oemof_solph" or (
+            mode == "distributed" and strategy_deps == "oemof_solph")
+        options["oemof_objective_rates"] = get_oemof_objective_rates(
+            cost_params, scenario.components.grid_connectors, log_missing=uses_oemof)
+        options["oemof_price_components"] = self.price_components
 
         logging.info("Running SpiceEV...")
         if logging.root.level > logging.DEBUG:
@@ -257,12 +271,18 @@ class Schedule:
             # logging.root.level is lowest of console and file (if present)
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore', UserWarning)
-                scenario.run(mode, vars(args).copy())
+                scenario.run(mode, options)
         else:
             # debug: log SpiceEV warnings as well
-            scenario.run(mode, vars(args).copy())
+            scenario.run(mode, options)
         assert scenario.step_i == scenario.n_intervals, \
             'SpiceEV simulation aborted, see above for details'
+        # storage capacity optimized by oemof_solph: used by costs, reports and later runs
+        # (C-rate curve kept, 0 kWh means no storage in later runs)
+        strategy = scenario.strat.strat_deps if mode == "distributed" else scenario.strat
+        for b_id, capacity in getattr(strategy, "storage_capacities", dict()).items():
+            gc_name = scenario.components.batteries[b_id].parent
+            self.stations[gc_name]["battery"]["capacity"] = capacity
         return scenario
 
     def set_charging_type(self, ct, rotation_ids=None):
@@ -600,12 +620,12 @@ class Schedule:
             charge_curves[vehicle_name] = dict()
             for ct_name, v_info in vehicle_type.items():
                 charge_curves[vehicle_name][ct_name] = dict()
-                obj = {"name": "default", "capacity": 1, "charging_curve": [[0, 1], [1, 1]]}
+                obj = {"name": "default", "capacity": 1, "charging_curve_c_rate": [[0, 1], [1, 1]]}
                 default_eff = VehicleType(obj).battery_efficiency
                 eff = v_info.get("battery_efficiency", default_eff)
                 for charge_level in charge_levels:
                     curve = optimizer_util.charging_curve_to_soc_over_time(
-                        v_info["charging_curve"],
+                        v_info["charging_curve_c_rate"],
                         v_info["capacity"],
                         final_value,
                         charge_level,
@@ -928,6 +948,8 @@ class Schedule:
             else:
                 warnings.warn(f"Time windows file {args.time_windows} does not exist")
         self.time_windows = time_windows
+        # objective of strategy oemof_solph, read by SpiceEV
+        util.save_input_file(vars(args).get("oemof_objective_path"), args)
 
         # add vehicle events
         for vehicle_id in sorted({rot.vehicle_id for rot in self.rotations.values()}):
@@ -1033,8 +1055,13 @@ class Schedule:
                         }
                         # check for stationary battery
                         battery = station.get("battery")
-                        if battery is not None:
+                        if battery is not None and battery.get("capacity") == 0:
+                            # 0 kWh (input or storage sizing result) means no storage, for good
+                            logging.info(f"Station {gc_name}: stationary battery with capacity 0, "
+                                         f"simulated without storage")
+                        elif battery is not None:
                             # add stationary battery at this station/GC
+                            battery = dict(battery)
                             battery["parent"] = gc_name
                             batteries[f"{gc_name} storage"] = battery
 
@@ -1127,8 +1154,12 @@ class Schedule:
             # declare price input files for each station in electrified stations instead
             logging.warning("Unsupported SpiceEV option: include_price_csv. Use at your own risk!")
         random.seed(args.seed)
+        # price components in the summed price signal per GC (None: no price series), for
+        # SpiceEV strategy oemof_solph (virtual costs are part of the sum, but not reported)
+        self.price_components = dict()
         for gc_name in grid_connectors.keys():
             price_csv = self.stations[gc_name].get("price_csv")
+            self.price_components[gc_name] = None
             if price_csv is None:
                 # generate pseudo-random price events
                 events["grid_operator_signals"] += generate_random_price_list(
@@ -1136,6 +1167,11 @@ class Schedule:
             else:
                 # read prices from CSV, convert to events
                 prices = get_price_list_from_csv(price_csv, gc_name)
+                if prices:
+                    # price values: (procurement, commodity, virtual), None if not in CSV
+                    self.price_components[gc_name] = [
+                        component for component, price in zip(
+                            ["procurement", "commodity"], prices[0][1]) if price is not None]
                 util.save_input_file(price_csv["csv_file"], args)
                 events["grid_operator_signals"] += generate_event_list_from_prices(
                     prices, gc_name, start_simulation, stop_simulation,

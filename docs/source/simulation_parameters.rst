@@ -68,6 +68,10 @@ The example configurations in `data/examples/configs/` contain parameter descrip
      - Optional: no default given
      - Path as string
      - Path to :ref:`cost_params`
+   * - oemof_objective_path
+     - Optional: no default given
+     - Path as string
+     - Path to the :ref:`oemof_objective` file, required if strategy_deps is oemof_solph
    * - optimizer_config_path
      - Optional: no default given
      - Path as string
@@ -118,8 +122,8 @@ The example configurations in `data/examples/configs/` contain parameter descrip
      - If set, create additional plots when running :ref:`report` mode
    * - strategy_deps
      - balanced
-     - SpiceEV Strategies (greedy, balanced, peak_shaving, peak_load_windows, balanced_market)
-     - Charging strategy used in depots.
+     - SpiceEV Strategies (greedy, balanced, peak_shaving, peak_load_windows, balanced_market, oemof_solph)
+     - Charging strategy used in depots. oemof_solph only with depots in electrified stations, see :ref:`oemof_solph_simba`
    * - strategy_opps
      - greedy
      - SpiceEV Strategies (greedy, balanced, peak_shaving, peak_load_windows, balanced_market)
@@ -339,6 +343,16 @@ The data is structured as a .json where the top level key represents the vehicle
         }
     }
 
+**Charging curves** map the SoC (from 0 to 1) piecewise linearly to the charging power, either in kW
+(``charging_curve``, as in the example) or as C-rate in kW per kWh of battery capacity (``charging_curve_c_rate``).
+Both forms are equally valid; giving both aborts. ``"charging_curve_c_rate": [[0, 0.6], [0.8, 0.6], [1, 0.06]]`` at
+250 kWh is the same as the depb curve above: 150 kW up to SoC 0.8, then linearly down to 15 kW at SoC 1. A kW curve
+is converted to C-rate once on input with the given capacity, so in both forms the power scales with the capacity,
+e.g. when the station optimizer overwrites ``battery_capacity`` (see :ref:`optimizer_config`). The power is grid side
+(before the battery efficiency), so the C-rate is slightly higher than the cell-side C-rate of a datasheet.
+``discharge_curve`` / ``discharge_curve_c_rate`` is optional (default: constant at the maximum charging power).
+``min_charging_power`` stays in kW.
+
 .. _electrified_stations:
 
 Electrified stations
@@ -349,6 +363,12 @@ All stations, that are or could be equipped with charging infrastructure have to
 The data is structured as a .json where the top level key represents the station name, that needs to correspond to the "departure_name", respectively "arrival_name" defined in the :ref:`schedule`. Each station has two mandatory arguments: "type" defines if a station is a depot ("deps") or an opportunity charging station ("opps") and "n_charging_stations" limits the amount of vehicles, that can simultaneously charge at one station.
 
 Furthermore, the energy system at each station can be characterized in terms of local power generation ("energy_feed_in"), local external loads ("external_load") or local stationary electric power storage ("battery"). An example that displays all further parameters and the specification of the local energy systems is given at "data/examples/electrified_stations.json".
+
+The charging and discharge curves of a stationary battery are given as C-rate (``charging_curve_c_rate`` /
+``discharge_curve_c_rate``, same meaning as for the vehicle types). The absolute curves ``charging_curve`` /
+``discharge_curve`` (kW) are deprecated but still accepted: they are converted once on input with the given capacity,
+with a warning that shows the converted curve. A battery without capacity is treated as unlimited and accepts only the
+absolute curves. A battery with capacity 0 means no storage.
 
 
 .. _cost_params:
@@ -408,6 +428,81 @@ In order to run the :ref:`cost_calculation`, all cost parameters are to be defin
     }
 
 All remaining parameters such as grid fees or energy taxes are described in the example file.
+
+With the SpiceEV strategy oemof_solph (see :ref:`oemof_solph_simba`), the following entries feed the objective of the
+optimization, if the respective component of the :ref:`oemof_objective` has a weight > 0:
+
+* **Grid operator block** (e.g. ``"grid operator"`` above): procurement, commodity and capacity charge (``grid_fee``),
+  levies, concession fee, electricity tax and PV feed-in remuneration. SpiceEV reads them directly for each grid
+  connector with its grid operator and voltage level.
+* ``gc`` in the grid operator block: power dependent capex of grid connection and transformer. SimBA computes the rate
+  per electrified station in EUR/kW/a as ``capex_gc_per_kW / lifetime_gc + capex_transformer_per_kW * (1 /
+  lifetime_transformer + c_maint_transformer_per_year)``, as in the cost calculation, and passes it to SpiceEV
+  (``grid_connection``).
+* ``stationary_storage``: capex per kWh of stationary storage. SimBA computes the rate in EUR/kWh/a as
+  ``capex_per_kWh * (1 / lifetime_stat_storage + c_maint_stat_storage_per_year)`` and passes it to SpiceEV
+  (``stationary_storage_sizing``). ``capex_fix`` is not part of the optimization, but of the cost calculation.
+
+If a rate can't be computed (e.g. ``gc`` or the voltage level is missing), SimBA logs what is missing per station and
+leaves it out. SpiceEV aborts only if the component has a weight > 0 at this station. The objective is net: value added
+tax is not included.
+
+.. _oemof_objective:
+
+oemof objective
+---------------
+The file given by ``oemof_objective_path`` in the :ref:`config` (e.g.
+``data/examples/configs/oemof_objective.json``) defines the objective of the SpiceEV strategy oemof_solph: which cost
+components are optimized and how they are weighted. It contains no cost rates, those come from the :ref:`cost_params`
+and the price time series of the :ref:`electrified_stations`. Each component has a ``weight`` (0 switches it off), each
+setting a ``value``; ``info`` is only a description. Settings can be changed per station (or group of stations) with
+``gc_overrides``, using the station names of the :ref:`electrified_stations`.
+
+.. code-block:: json
+
+    {
+        "electricity_costs_method": {"value": "fixed_w_plw"},
+        "energy_charges": {"weight": 1},
+        "capacity_charge": {"weight": 1},
+        "grid_connection": {"weight": 1},
+        "grid_feed_in_source": {"value": "direct_pv_only"},
+        "stationary_storage_sizing": {"weight": 0, "min_capacity_kWh": 0, "max_capacity_kWh": null},
+        "stationary_storage_balanced": {"value": true},
+        "gc_overrides": [
+            {"gcs": ["A", "B"], "stationary_storage_sizing": {"weight": 1, "max_capacity_kWh": 5000}}
+        ]
+    }
+
+.. list-table:: oemof objective entries
+   :header-rows: 1
+
+   * - Entry
+     - Description
+   * - electricity_costs_method
+     - Source of energy prices and peak relevant for the capacity charge: fixed_wo_plw, fixed_w_plw (constant rates
+       from cost parameters), variable_wo_plw, variable_w_plw (price time series of the station). Independent of
+       cost_calculation_method_deps
+   * - energy_charges
+     - Procurement, commodity (and virtual for variable_*) costs, levies, concession fee and electricity tax per kWh,
+       minus PV feed-in remuneration
+   * - capacity_charge
+     - Capacity charge (RLM only) on the overall peak, for \*_w_plw on the peak inside peak load windows (needs
+       ``time_windows`` in the :ref:`config`)
+   * - grid_connection
+     - Optional. Power dependent capex of grid connection and transformer incl. maintenance, on the overall peak
+   * - grid_feed_in_source
+     - Optional (default direct_pv_only). Which sources may feed into the grid: direct_pv_only (PV surplus only), none
+   * - stationary_storage_sizing
+     - Optional. Weight > 0 optimizes the capacity of the stationary storage ("battery" in
+       :ref:`electrified_stations`) within min_capacity_kWh and max_capacity_kWh (null: no upper limit), weight 0
+       keeps the given capacity
+   * - stationary_storage_balanced
+     - Stationary storage content at the end of the simulation equals the initial content (always for sized storage)
+   * - gc_overrides
+     - Optional. List of rules, each with the station names in ``gcs`` and the entries to change
+
+For the format, checks and the objective itself, see the
+`SpiceEV documentation <https://spice-ev.readthedocs.io/en/latest/charging_strategies_incentives.html#oemof-solph>`_.
 
 
 .. _station_geo_data:
