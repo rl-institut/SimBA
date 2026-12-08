@@ -7,6 +7,8 @@ import pytest
 import sys
 import warnings
 
+from spice_ev.report import aggregate_timeseries
+
 from simba import util
 from simba.costs import calculate_costs
 from simba.data_container import DataContainer
@@ -181,6 +183,9 @@ class TestSimulate:
             schedule, scenario = simulate(args)
         assert schedule.stations["Station-0"]["battery"]["capacity"] == 0
         self.assert_no_storage_costs(schedule, scenario, args)
+        # reports of the sizing run: no battery columns (plots and timeseries without storage)
+        header = aggregate_timeseries(scenario, "Station-0")["header"]
+        assert not [h for h in header if "bat" in h]
         # sizing again: GC without storage (SpiceEV warnings only passed on at log level debug)
         caplog.set_level(logging.DEBUG)
         caplog.clear()
