@@ -343,6 +343,16 @@ The data is structured as a .json where the top level key represents the vehicle
         }
     }
 
+**Charging curves** map the SoC (from 0 to 1) piecewise linearly to the charging power, either in kW
+(``charging_curve``, as in the example) or as C-rate in kW per kWh of battery capacity (``charging_curve_c_rate``).
+Both forms are equally valid; giving both aborts. ``"charging_curve_c_rate": [[0, 0.6], [0.8, 0.6], [1, 0.06]]`` at
+250 kWh is the same as the depb curve above: 150 kW up to SoC 0.8, then linearly down to 15 kW at SoC 1. A kW curve
+is converted to C-rate once on input with the given capacity, so in both forms the power scales with the capacity,
+e.g. when the station optimizer overwrites ``battery_capacity`` (see :ref:`optimizer_config`). The power is grid side
+(before the battery efficiency), so the C-rate is slightly higher than the cell-side C-rate of a datasheet.
+``discharge_curve`` / ``discharge_curve_c_rate`` is optional (default: constant at the maximum charging power).
+``min_charging_power`` stays in kW.
+
 .. _electrified_stations:
 
 Electrified stations
@@ -353,6 +363,12 @@ All stations, that are or could be equipped with charging infrastructure have to
 The data is structured as a .json where the top level key represents the station name, that needs to correspond to the "departure_name", respectively "arrival_name" defined in the :ref:`schedule`. Each station has two mandatory arguments: "type" defines if a station is a depot ("deps") or an opportunity charging station ("opps") and "n_charging_stations" limits the amount of vehicles, that can simultaneously charge at one station.
 
 Furthermore, the energy system at each station can be characterized in terms of local power generation ("energy_feed_in"), local external loads ("external_load") or local stationary electric power storage ("battery"). An example that displays all further parameters and the specification of the local energy systems is given at "data/examples/electrified_stations.json".
+
+The charging and discharge curves of a stationary battery are given as C-rate (``charging_curve_c_rate`` /
+``discharge_curve_c_rate``, same meaning as for the vehicle types). The absolute curves ``charging_curve`` /
+``discharge_curve`` (kW) are deprecated but still accepted: they are converted once on input with the given capacity,
+with a warning that shows the converted curve. A battery without capacity is treated as unlimited and accepts only the
+absolute curves. A battery with capacity 0 means no storage.
 
 
 .. _cost_params:

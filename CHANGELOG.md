@@ -24,13 +24,18 @@ Template:
 - config option `oemof_objective_path`: objective file of oemof_solph (cost components selected and weighted per station), passed to SpiceEV and copied to the input data of the output directory
 - capex rates of grid connection (EUR/kW/a) and stationary storage (EUR/kWh/a) per station computed from `cost_params.json` and passed to SpiceEV as strategy option `oemof_objective_rates` in every simulation run; rates that can't be computed are logged per station (only if oemof_solph is used)
 - price components (procurement, commodity) contained in the price time series per station passed to SpiceEV as strategy option `oemof_price_components`
-- storage capacity optimized by oemof_solph written to the station's battery and used by cost calculation and report; later runs start again from the given storage
+- storage capacity optimized by oemof_solph written to the station's battery and used by cost calculation, report and later runs
 - example config `data/examples/configs/oemof_strategy.cfg` with `oemof_objective.json`, `electrified_stations_depot.json` and `rotation_filter_oemof.csv`
 - documentation of oemof_solph in SimBA: config option, oemof objective file, cost parameters used by the objective, interplay with distributed, optimization vs. cost calculation method, optimized storage capacity
 - config option `data_dir`: base directory for relative input and output paths ([#242](https://github.com/rl-institut/SimBA/pull/242))
 - config option `plot_language`: extended plots in English or German ([#239](https://github.com/rl-institut/SimBA/pull/239))
 - this changelog
+- charging curves as C-rate (kW per kWh capacity): `charging_curve_c_rate` / `discharge_curve_c_rate` for vehicle types and stationary batteries, and `charging_curve_c_rate` in the station optimizer config; absolute curves are converted on input (needs SpiceEV with C-rate charging curves)
 ### Changed
+- absolute `charging_curve` / `discharge_curve` (kW) of vehicle types stay a regular input: converted to C-rate once on input with the given capacity, so the power scales with later capacity changes; giving both forms aborts
+- absolute `charging_curve` / `discharge_curve` (kW) of stationary batteries deprecated: converted once on input with the given capacity, with a warning showing the converted curve. The example station battery uses a C-rate curve (rounded: 0.17 C = 51 kW instead of 50 kW), the example vehicle types stay in kW (same results as before)
+- station optimizer `battery_capacity` keeps the C-rate of the charging curves: the charging power now scales with the overwritten capacity (before: same kW, other C-rate)
+- storage sizing re-runs start from the last optimized capacity instead of the given storage; later runs without sizing simulate the optimized storage
 - stationary storage with capacity 0 (input or optimized) means no storage: no storage costs (no `capex_fix`) and no storage in later runs
 - default `peak_load_window_power_deps` and `peak_load_window_power_opps` increased to 100000 kW ([#247](https://github.com/rl-institut/SimBA/pull/247))
 - fixed legend z-order for multiple axes in extended plots ([#235](https://github.com/rl-institut/SimBA/pull/235))

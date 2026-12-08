@@ -5,6 +5,7 @@ import logging
 import math
 import pytest
 import sys
+import warnings
 
 from spice_ev.events import VehicleEvent
 import spice_ev.scenario as scenario
@@ -53,6 +54,44 @@ class BasicSchedule:
 
 
 class TestSchedule(BasicSchedule):
+    def test_c_rate_and_absolute_curves_same_results(self):
+        # example data (vehicle types in kW, station battery in C-rate): no curve warnings
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            sched, scen, args = self.basic_run()
+        assert not [w for w in record if "curve" in str(w.message)]
+        battery = scen.components.batteries["Station-0 storage"]
+        assert battery.loading_curve.max_power == pytest.approx(0.17 * 300)
+        assert "charging_curve" not in sched.vehicle_types["AB"]["oppb"]
+
+        # same results with C-rate vehicle types and absolute (deprecated) station battery curve
+        args.vehicle_types_path = file_root / "vehicle_types_c_rate.json"
+        with open(args.electrified_stations_path, encoding="utf-8") as f:
+            stations = util.uncomment_json_file(f)
+        del stations["Station-0"]["battery"]["charging_curve_c_rate"]
+        stations["Station-0"]["battery"]["charging_curve"] = [[0, 51], [1, 51]]
+        with pytest.warns(FutureWarning, match="stationary battery at Station-0.*deprecated"):
+            data_container = DataContainer().fill_with_args(args)
+            util.resolve_csv_files(stations, args.data_dir)
+            data_container.add_stations(stations)
+        first_trip = min([t["arrival_time"] for t in data_container.trip_data])
+        data_container.trip_data = [t for t in data_container.trip_data
+                                    if t["arrival_time"] - first_trip < timedelta(hours=10)]
+        sched_c, args = pre_simulation(args, data_container)
+        scen_c = sched_c.run(args)
+        for vt, charging_types in sched.vehicle_types.items():
+            for ct, v_info in charging_types.items():
+                curve_c = sched_c.vehicle_types[vt][ct]["charging_curve_c_rate"]
+                assert sum(curve_c, []) == pytest.approx(sum(v_info["charging_curve_c_rate"], []))
+        assert scen_c.components.batteries["Station-0 storage"].loading_curve.max_power == (
+            pytest.approx(battery.loading_curve.max_power))
+        for socs_c, socs in zip(scen_c.socs, scen.socs):
+            assert socs_c == pytest.approx(socs)
+        for gc_name, load in scen.totalLoad.items():
+            assert scen_c.totalLoad[gc_name] == pytest.approx(load)
+        for b_id, levels in scen.batteryLevels.items():
+            assert scen_c.batteryLevels[b_id] == pytest.approx(levels)
+
     def test_allow_opp_charging(self):
         # test if the schedule properly skips charging events if the rotation is not allowed
         # to opportunity charge

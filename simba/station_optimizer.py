@@ -10,6 +10,7 @@ from typing import Iterable
 
 import simba.optimizer_util as opt_util
 from spice_ev import scenario
+from spice_ev.loading_curve import get_c_rate_points
 from simba import rotation, schedule, util
 
 
@@ -742,12 +743,17 @@ class StationOptimizer:
 
     def set_battery_and_charging_curves(self):
         """ Set battery and charging curves from config. """
-        for v_type in self.schedule.vehicle_types.values():
-            for vehicle in v_type.values():
+        curves = {"charging_curve": self.config.charging_curve,
+                  "charging_curve_c_rate": self.config.charging_curve_c_rate}
+        for v_type_name, v_type in self.schedule.vehicle_types.items():
+            for ch_type, vehicle in v_type.items():
                 if self.config.battery_capacity is not None:
                     vehicle["capacity"] = self.config.battery_capacity
-                if self.config.charging_curve is not None:
-                    vehicle["charging_curve"] = self.config.charging_curve
+                if any(curve is not None for curve in curves.values()):
+                    # absolute curve converted with the (overwritten) capacity
+                    vehicle["charging_curve_c_rate"] = get_c_rate_points(
+                        curves, vehicle["capacity"],
+                        label=f"optimizer config for vehicle type {v_type_name}_{ch_type}")
 
     def set_up_decision_tree(self, group_amount):
         """ Load decision tree if given in the config.
@@ -860,7 +866,7 @@ class StationOptimizer:
             for ch_type, data in v_type.items():
                 eff = self.scenario.components.vehicle_types[f"{name}_{ch_type}"].battery_efficiency
                 soc_charge_curve_dict[name][ch_type] = opt_util.charging_curve_to_soc_over_time(
-                    data["charging_curve"], data["capacity"], self.args.desired_soc_opps,
+                    data["charging_curve_c_rate"], data["capacity"], self.args.desired_soc_opps,
                     self.schedule.cs_power_opps, efficiency=eff,
                     time_step=0.1, eps=self.config.eps)
         self.soc_charge_curve_dict = soc_charge_curve_dict

@@ -36,12 +36,12 @@
             "factor": 100  // optional: factor to multiply column values, default 1. Simulation expects ct/kWh
         },
         "battery": {  // optional: local stationary battery
-            "charging_curve": [[0,50], [1,50]], // piecewise linear function that maps SoC to power, from 0 to 1, required
+            "charging_curve_c_rate": [[0, 0.17], [1, 0.17]], // piecewise linear function that maps SoC to C-rate (kW per kWh capacity), from 0 to 1, required. Absolute charging_curve [SoC, kW] is deprecated, but still accepted. A battery without capacity accepts only the absolute charging_curve
             "capacity": 300, // kWh, assumed to be infinite if not given
             "min_charging_power": 0, // kW, optional
             "soc": 0, // initial state of charge [0-1], optional
             "efficiency": 0.95, // optional
-            "discharge_curve": null // optional, same as charging curve
+            "discharge_curve_c_rate": null // optional, same as charging curve
         }
     },
     "Station-3": {
