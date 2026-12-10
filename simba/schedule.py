@@ -303,7 +303,7 @@ class Schedule:
         else:
             logging.error('Allowed values for assign_strategy are "adaptive" and "fixed_recharge"')
             raise NotImplementedError
-        # freeze start, so later scenarios stay on this time grid even if rotations are dropped
+        # freeze simulation start for all later scenarios of this schedule
         self.simulation_start = self.get_simulation_start(args)
 
     def assign_vehicles_w_min_recharge_soc(self, args):
@@ -398,7 +398,7 @@ class Schedule:
         :type vehicle_assigns: Iterable[dict]
         :raises Exception: If not every rotation has a vehicle assigned to it
         """
-        # no time grid logic: start follows the rotations, not frozen
+        # custom assignment does not freeze the simulation start
         self.simulation_start = None
         rotation_dict = {d["rot"]: {"v_id": d["v_id"], "soc": d["soc"]} for d in vehicle_assigns}
         unique_vids = {d["v_id"] for d in vehicle_assigns}
