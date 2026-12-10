@@ -77,6 +77,8 @@ class Schedule:
 
         # numeric charging curves for min standing time, set by fixed_recharge vehicle assignment
         self.recharge_curves = None
+        # simulation start, frozen by assign_vehicles (see get_simulation_start)
+        self.simulation_start = None
         self.consumption_calculator: Consumption = None
         self.soc_dispatcher: SocDispatcher = None
         self.data_container: DataContainer = None
@@ -292,6 +294,8 @@ class Schedule:
         """
         assign_strategy = vars(args).get("assign_strategy") or "adaptive"
 
+        # re-dispatch: compute the start anew from the current rotations
+        self.simulation_start = None
         if assign_strategy == "adaptive":
             self.assign_vehicles_w_adaptive_soc(args)
         elif assign_strategy == "fixed_recharge":
@@ -299,6 +303,8 @@ class Schedule:
         else:
             logging.error('Allowed values for assign_strategy are "adaptive" and "fixed_recharge"')
             raise NotImplementedError
+        # freeze start, so later scenarios stay on this time grid even if rotations are dropped
+        self.simulation_start = self.get_simulation_start(args)
 
     def assign_vehicles_w_min_recharge_soc(self, args):
         """ Assign vehicle IDs to rotations.
@@ -392,6 +398,8 @@ class Schedule:
         :type vehicle_assigns: Iterable[dict]
         :raises Exception: If not every rotation has a vehicle assigned to it
         """
+        # no time grid logic: start follows the rotations, not frozen
+        self.simulation_start = None
         rotation_dict = {d["rot"]: {"v_id": d["v_id"], "soc": d["soc"]} for d in vehicle_assigns}
         unique_vids = {d["v_id"] for d in vehicle_assigns}
         vehicle_socs = {v_id: dict() for v_id in unique_vids}
@@ -702,6 +710,23 @@ class Schedule:
         sorted_rotations = sorted(self.rotations.values(), key=lambda rot: rot.departure_time)
         return sorted_rotations[0].departure_time
 
+    def get_simulation_start(self, args):
+        """ Get start of simulation: frozen at dispatch, else first departure - signal_time_dif.
+
+        :param args: Arguments with attribute signal_time_dif
+        :type args: Namespace
+        :return: Start of simulation. None if not frozen and rotations are empty.
+        :rtype: datetime.datetime
+        """
+        # pickles of older versions lack the attribute
+        simulation_start = getattr(self, "simulation_start", None)
+        if simulation_start is not None:
+            return simulation_start
+        first_departure = self.get_departure_of_first_trip()
+        if first_departure is None:
+            return None
+        return first_departure - datetime.timedelta(minutes=args.signal_time_dif)
+
     def get_arrival_of_last_trip(self):
         """ Finds latest arrival time among all rotations.
 
@@ -893,8 +918,7 @@ class Schedule:
 
         # define start and stop times
         if self.rotations:
-            start_simulation = self.get_departure_of_first_trip()
-            start_simulation -= datetime.timedelta(minutes=args.signal_time_dif)
+            start_simulation = self.get_simulation_start(args)
             arrival_of_last_trip = self.get_arrival_of_last_trip()
             stop_simulation = arrival_of_last_trip + interval
             if args.days is not None:

@@ -308,6 +308,61 @@ class TestSchedule(BasicSchedule):
         assert gen_rotations["6_3c"].vehicle_id == gen_rotations["8_3c"].vehicle_id
 
     @pytest.mark.parametrize("assign_strategy", ["adaptive", "fixed_recharge"])
+    def test_simulation_start_frozen_at_dispatch(self, assign_strategy):
+        """ Dropping rotations after dispatch keeps the scenario start, re-dispatch recomputes it
+
+        :param assign_strategy: vehicle assignment strategy to test
+        :type assign_strategy: str
+        """
+        sys.argv = ["foo", "--config", str(example_root / "configs/basic.cfg")]
+        args = util.get_args()
+        args.assign_strategy = assign_strategy
+        data_container = DataContainer().fill_with_args(args)
+        sched, args = pre_simulation(args, data_container)
+        signal_time_dif = timedelta(minutes=args.signal_time_dif)
+
+        rotations_by_departure = sorted(sched.rotations.values(), key=lambda r: r.departure_time)
+        first_rot, second_rot = rotations_by_departure[:2]
+        assert first_rot.departure_time < second_rot.departure_time
+        start = first_rot.departure_time - signal_time_dif
+        assert sched.generate_scenario(args).start_time == start
+
+        # drop earliest rotation without re-dispatch (as in remove_negative): start is kept
+        del sched.rotations[first_rot.id]
+        assert sched.generate_scenario(args).start_time == start
+
+        # re-dispatch recomputes the start from the remaining rotations
+        sched.assign_vehicles(args)
+        start = second_rot.departure_time - signal_time_dif
+        assert sched.generate_scenario(args).start_time == start
+
+    @pytest.mark.parametrize("unfreeze", ["custom_assignment", "old_pickle"])
+    def test_simulation_start_not_frozen(self, unfreeze):
+        """ Custom assignment and old pickles compute the start from the current rotations
+
+        :param unfreeze: how the schedule ends up without a frozen start
+        :type unfreeze: str
+        """
+        sys.argv = ["foo", "--config", str(example_root / "configs/basic.cfg")]
+        args = util.get_args()
+        data_container = DataContainer().fill_with_args(args)
+        sched, args = pre_simulation(args, data_container)
+
+        if unfreeze == "custom_assignment":
+            sched.assign_vehicles_custom([
+                {"rot": rot.id, "v_id": rot.vehicle_id, "soc": 1}
+                for rot in sched.rotations.values()])
+        else:
+            # schedules pickled by older versions lack the attribute
+            del sched.simulation_start
+
+        rotations_by_departure = sorted(sched.rotations.values(), key=lambda r: r.departure_time)
+        del sched.rotations[rotations_by_departure[0].id]
+        expected = rotations_by_departure[1].departure_time - timedelta(
+            minutes=args.signal_time_dif)
+        assert sched.generate_scenario(args).start_time == expected
+
+    @pytest.mark.parametrize("assign_strategy", ["adaptive", "fixed_recharge"])
     def test_assign_vehicles_type_name_is_suffix(self, assign_strategy):
         """ Vehicles must only be reused for rotations of exactly the same vehicle type,
         even if one type name ends with another (e.g. "5" and "15").
