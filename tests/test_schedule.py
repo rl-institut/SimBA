@@ -424,6 +424,43 @@ class TestSchedule(BasicSchedule):
         vehicle_ids = {rot.vehicle_id for rot in sched.rotations.values()}
         assert len(vehicle_ids) == n_vehicles
 
+    @pytest.mark.parametrize("departure, min_end_soc_adaptive, electrified, n_vehicles", [
+        # one charging step: reused vehicle ends between 2 % and 3 %
+        ("14:05", 0.0, True, 1),
+        ("14:05", 0.02, True, 1),
+        ("14:05", 0.03, True, 2),
+        # new vehicle is used even though it ends below reserve itself (49 %)
+        ("14:05", 0.5, True, 2),
+        # vehicle fully charged: reused, even though it ends below reserve
+        ("18:00", 0.5, True, 1),
+        # non-electrified departure station: reused, even though it ends below reserve
+        ("14:05", 0.5, False, 1),
+    ])
+    def test_assign_vehicles_adaptive_reserve(
+            self, tmp_path, departure, min_end_soc_adaptive, electrified, n_vehicles):
+        """ adaptive dispatch only reuses a standing vehicle if it ends above the reserve
+
+        :param tmp_path: pytest fixture for a temporary directory
+        :param departure: departure of the second rotation (hh:mm)
+        :type departure: str
+        :param min_end_soc_adaptive: soc reserve
+        :type min_end_soc_adaptive: float
+        :param electrified: whether the departure station of the rotations is electrified
+        :type electrified: bool
+        :param n_vehicles: expected number of vehicles
+        :type n_vehicles: int
+        """
+        args = two_depot_rotations_args(tmp_path, departure)
+        args.min_end_soc_adaptive = min_end_soc_adaptive
+        data_container = DataContainer().fill_with_args(args)
+        sched, args = pre_simulation(args, data_container)
+        if not electrified:
+            del sched.stations["Station-0"]
+        sched.assign_vehicles(args)
+
+        vehicle_ids = {rot.vehicle_id for rot in sched.rotations.values()}
+        assert len(vehicle_ids) == n_vehicles
+
     @pytest.mark.parametrize("trips", ["example", "short_standing_time"])
     def test_adaptive_no_negative_depot_rotation_from_predecessor(self, tmp_path, trips):
         """ With adaptive dispatch, no depot rotation goes negative because of its predecessor

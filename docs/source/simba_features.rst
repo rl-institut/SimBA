@@ -40,6 +40,8 @@ The strategy considers the maximum available power of the current depot charging
 
 **Remaining deviations.** With unlimited depot charging power, depot rotations should not become negative because of their previous rotation. Small deviations remain, since the numeric charging curve differs slightly from the battery model of SpiceEV. With the strategy oemof_solph, if a rotation departs and arrives within the same time step, the first time step after its arrival is counted as driving, i.e. the vehicle charges one time step less. This special case is not considered by the dispatch.
 
+**Reserve.** To plan a safety margin for these remaining deviations, or for limits not considered by the dispatch (gc_power, n_charging_stations), min_end_soc_adaptive sets a SoC reserve (absolute SoC share, default 0). A standing vehicle is then only reused if its planned SoC at the end of the rotation exceeds the reserve, otherwise a new vehicle is generated. The reserve does not apply to vehicles that are already charged to desired_soc_deps, to rotations departing from a non-electrified station, nor to new vehicles, which are used even if they end below the reserve.
+
 
 fixed recharge
 ###############

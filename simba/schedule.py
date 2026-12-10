@@ -538,8 +538,10 @@ class Schedule:
                 # end soc of vehicle if it services this rotation
                 end_soc = soc - consumption_soc
 
-                if end_soc > 0 or soc >= initial_soc or not station_is_electrified:
-                    # Assign existing vehicle if rotation can be done or desired soc is reached.
+                if (end_soc > args.min_end_soc_adaptive or soc >= initial_soc
+                        or not station_is_electrified):
+                    # Assign existing vehicle if rotation can be done keeping the soc reserve
+                    # or desired soc is reached.
                     # (Generating a new vehicle would not make a difference.)
                     # Special case non-electrified station:
                     # vehicles should not strand here even if rotation is not possible
