@@ -79,6 +79,8 @@ class Schedule:
 
         # numeric charging curves for min standing time, set by fixed_recharge vehicle assignment
         self.recharge_curves = None
+        # simulation start, frozen by assign_vehicles (see get_simulation_start)
+        self.simulation_start = None
         self.consumption_calculator: Consumption = None
         self.soc_dispatcher: SocDispatcher = None
         self.data_container: DataContainer = None
@@ -312,6 +314,8 @@ class Schedule:
         """
         assign_strategy = vars(args).get("assign_strategy") or "adaptive"
 
+        # re-dispatch: compute the start anew from the current rotations
+        self.simulation_start = None
         if assign_strategy == "adaptive":
             self.assign_vehicles_w_adaptive_soc(args)
         elif assign_strategy == "fixed_recharge":
@@ -319,6 +323,8 @@ class Schedule:
         else:
             logging.error('Allowed values for assign_strategy are "adaptive" and "fixed_recharge"')
             raise NotImplementedError
+        # freeze simulation start for all later scenarios of this schedule
+        self.simulation_start = self.get_simulation_start(args)
 
     def assign_vehicles_w_min_recharge_soc(self, args):
         """ Assign vehicle IDs to rotations.
@@ -412,6 +418,8 @@ class Schedule:
         :type vehicle_assigns: Iterable[dict]
         :raises Exception: If not every rotation has a vehicle assigned to it
         """
+        # custom assignment does not freeze the simulation start
+        self.simulation_start = None
         rotation_dict = {d["rot"]: {"v_id": d["v_id"], "soc": d["soc"]} for d in vehicle_assigns}
         unique_vids = {d["v_id"] for d in vehicle_assigns}
         vehicle_socs = {v_id: dict() for v_id in unique_vids}
@@ -501,6 +509,8 @@ class Schedule:
         # The charge levels might clip the charge curve of the vehicle.
         charge_curves = self.get_charge_curves(
             self.get_deps_charge_levels(), initial_soc, time_step_min=1)
+        # charging is estimated on the time grid of the simulation
+        simulation_start = self.get_simulation_start(args)
 
         rotations = sorted(self.rotations.values(), key=lambda rot: rot.departure_time)
         for k, rot in enumerate(rotations):
@@ -532,7 +542,7 @@ class Schedule:
             socs = list(map(
                 lambda v_id_deps: soc_at_departure_time(
                     v_id_deps[0], v_id_deps[1], departure_time, vehicle_data,
-                    self.stations, charge_curves, args
+                    self.stations, charge_curves, simulation_start, args
                 ), standing_vehicles))
 
             # pair with socs
@@ -541,18 +551,23 @@ class Schedule:
             standing_vehicles_w_soc = sorted(standing_vehicles_w_soc, key=lambda x: x[-1])
             consumption_soc = (self.calculate_rotation_consumption(rot) /
                                self.vehicle_types[vt][ct]["capacity"])
+            # effective arrival at the depot, as in generate_scenario
+            buffer_time = util.get_buffer_time(rot.trips[-1], args.default_buffer_time_deps)
+            arrival_time = rot.arrival_time + datetime.timedelta(minutes=buffer_time)
             for vehicle_id, depot, soc in standing_vehicles_w_soc:
                 # end soc of vehicle if it services this rotation
                 end_soc = soc - consumption_soc
 
-                if end_soc > 0 or soc >= initial_soc or not station_is_electrified:
-                    # Assign existing vehicle if rotation can be done or desired soc is reached.
+                if (end_soc > args.min_end_soc_adaptive or soc >= initial_soc
+                        or not station_is_electrified):
+                    # Assign existing vehicle if rotation can be done keeping the soc reserve
+                    # or desired soc is reached.
                     # (Generating a new vehicle would not make a difference.)
                     # Special case non-electrified station:
                     # vehicles should not strand here even if rotation is not possible
                     rot.vehicle_id = vehicle_id
                     all_standing_vehicles.remove((vehicle_id, depot))
-                    vehicle_data[vehicle_id] = {"soc": end_soc, "arrival_time": rot.arrival_time}
+                    vehicle_data[vehicle_id] = {"soc": end_soc, "arrival_time": arrival_time}
                     break
             else:
                 # no vehicle available for dispatch, generate new one
@@ -560,7 +575,7 @@ class Schedule:
                 vehicle_id = f"{vt_ct}_{vehicle_type_counts[vt_ct]}"
                 rot.vehicle_id = vehicle_id
                 end_soc = initial_soc - consumption_soc
-                vehicle_data[vehicle_id] = {"soc": end_soc, "arrival_time": rot.arrival_time}
+                vehicle_data[vehicle_id] = {"soc": end_soc, "arrival_time": arrival_time}
 
             rotations_in_progress.append(rot)
             try:
@@ -731,6 +746,23 @@ class Schedule:
             return None
         sorted_rotations = sorted(self.rotations.values(), key=lambda rot: rot.departure_time)
         return sorted_rotations[0].departure_time
+
+    def get_simulation_start(self, args):
+        """ Get start of simulation: frozen at dispatch, else first departure - signal_time_dif.
+
+        :param args: Arguments with attribute signal_time_dif
+        :type args: Namespace
+        :return: Start of simulation. None if not frozen and rotations are empty.
+        :rtype: datetime.datetime
+        """
+        # pickles of older versions lack the attribute
+        simulation_start = getattr(self, "simulation_start", None)
+        if simulation_start is not None:
+            return simulation_start
+        first_departure = self.get_departure_of_first_trip()
+        if first_departure is None:
+            return None
+        return first_departure - datetime.timedelta(minutes=args.signal_time_dif)
 
     def get_arrival_of_last_trip(self):
         """ Finds latest arrival time among all rotations.
@@ -923,8 +955,7 @@ class Schedule:
 
         # define start and stop times
         if self.rotations:
-            start_simulation = self.get_departure_of_first_trip()
-            start_simulation -= datetime.timedelta(minutes=args.signal_time_dif)
+            start_simulation = self.get_simulation_start(args)
             arrival_of_last_trip = self.get_arrival_of_last_trip()
             stop_simulation = arrival_of_last_trip + interval
             if args.days is not None:
@@ -1615,8 +1646,11 @@ def get_idle_consumption(first_trip: Trip, second_trip: Trip, vehicle_info: dict
     return idle_consumption, -idle_consumption / capacity
 
 
-def soc_at_departure_time(v_id, deps, departure_time, vehicle_data, stations, charge_curves, args):
+def soc_at_departure_time(v_id, deps, departure_time, vehicle_data, stations, charge_curves,
+                          simulation_start, args):
     """ Get the possible SoC of the vehicle at a specified departure_time
+
+    Charging is estimated in whole time steps of the simulation starting at simulation_start.
 
     :param v_id: vehicle_id
     :type v_id: str
@@ -1624,13 +1658,15 @@ def soc_at_departure_time(v_id, deps, departure_time, vehicle_data, stations, ch
     :type deps: str
     :param departure_time: time for which the soc is evaluated
     :type departure_time: datetime.datetime
-    :param vehicle_data: data of used vehicles including soc and arrival_times
+    :param vehicle_data: data of used vehicles including soc and effective arrival_times
     :type vehicle_data: dict
     :param stations: station data from schedule
     :type stations: dict
     :param charge_curves: numeric charge_curves with soc over time in minutes
     :type charge_curves:  dict
-    :param args: Arguments
+    :param simulation_start: start of simulation
+    :type simulation_start: datetime.datetime
+    :param args: Arguments with attributes interval, min_charging_time and desired_soc_deps
     :type args: Namespace
     :return: soc at departure time for the given vehicle
     :rtype: float
@@ -1640,16 +1676,21 @@ def soc_at_departure_time(v_id, deps, departure_time, vehicle_data, stations, ch
     ct = v_id.split("_")[-2]
 
     start_soc = vehicle_data[v_id]["soc"]
-
-    station_power = stations[deps].get(f"cs_power_deps_{ct}", vars(args).get(f"cs_power_deps_{ct}"))
-
-    buffer_time = datetime.timedelta(minutes=vars(args).get("default_buffer_time_deps", 0))
-
-    standing_duration = departure_time - vehicle_data[v_id]["arrival_time"] - buffer_time
-    duration_in_m = standing_duration.total_seconds() / 60
     if ct == "oppb":
         # for opportunity chargers assume a minimal soc>=0
         start_soc = max(start_soc, 0)
+
+    # number of charging time steps as simulated by SpiceEV (events act at the next step),
+    # see docs/source/simba_features.rst, 'adaptive'
+    interval = datetime.timedelta(minutes=args.interval)
+    arrival_time = min(vehicle_data[v_id]["arrival_time"], departure_time)
+    standing_time = (departure_time - arrival_time).total_seconds() / 60
+    if deps not in stations or standing_time < args.min_charging_time:
+        return min(start_soc, args.desired_soc_deps)
+    n_steps = (-((simulation_start - departure_time) // interval)
+               + ((simulation_start - arrival_time) // interval))
+
+    station_power = stations[deps].get(f"cs_power_deps_{ct}", vars(args).get(f"cs_power_deps_{ct}"))
     charge_delta_soc = get_charge_delta_soc(
-        charge_curves, vt, ct, station_power, duration_in_m, start_soc)
+        charge_curves, vt, ct, station_power, n_steps * args.interval, start_soc)
     return min(start_soc + charge_delta_soc, args.desired_soc_deps)

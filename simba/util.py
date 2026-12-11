@@ -548,6 +548,21 @@ def resolve_csv_files(data, data_dir):
             resolve_csv_files(value, data_dir)
 
 
+def soc_share(value):
+    """ Argument type for a SoC share between 0 and 1.
+
+    :param value: value to convert
+    :type value: str or float
+    :return: SoC share
+    :rtype: float
+    :raises ArgumentTypeError: if value is not between 0 and 1
+    """
+    value = float(value)
+    if not 0 <= value <= 1:
+        raise argparse.ArgumentTypeError(f"{value} is not between 0 and 1")
+    return value
+
+
 def get_parser():
     parser = argparse.ArgumentParser(
         description='SimBA - Simulation toolbox for Bus Applications.')
@@ -679,6 +694,9 @@ def get_parser():
                         help='Minimum fraction of capacity for recharge when leaving the depot.')
     parser.add_argument('--min-charging-time', help='define minimum time of charging',
                         default=0)
+    parser.add_argument('--min-end-soc-adaptive', metavar='SOC', type=soc_share, default=0.0,
+                        help='SoC reserve (0 - 1): adaptive dispatch only reuses a standing '
+                        'vehicle if its planned end SoC exceeds it')
     parser.add_argument('--assign-strategy', default='adaptive',
                         choices=['adaptive', 'fixed_recharge'],
                         help='Strategy for vehicle disposition.')

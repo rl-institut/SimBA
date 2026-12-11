@@ -3,18 +3,59 @@ from copy import deepcopy
 from datetime import timedelta, datetime # noqa
 import logging
 import math
+import numpy as np
 import pytest
 import sys
 import warnings
 
 from spice_ev.events import VehicleEvent
+from spice_ev.report import generate_soc_timeseries
 import spice_ev.scenario as scenario
 
-from simba import rotation, schedule, util
+from simba import optimizer_util, rotation, schedule, util
 from simba.data_container import DataContainer
 from simba.simulate import pre_simulation
 from tests.conftest import example_root, file_root
 from tests.helpers import generate_basic_schedule, MANDATORY_ARGS, record_strategy_options
+
+
+def two_depot_rotations_args(tmp_path, departure):
+    """ Get args for two depot rotations, the second one departing at the given time.
+
+    :param tmp_path: directory for the trips file
+    :type tmp_path: pathlib.Path
+    :param departure: departure of the second rotation (hh:mm)
+    :type departure: str
+    :return: arguments for adaptive dispatch
+    :rtype: Namespace
+    """
+    dep_2 = datetime.fromisoformat(f"2022-03-07 {departure}")
+    mid_2 = dep_2 + timedelta(minutes=20)
+    arr_2 = dep_2 + timedelta(minutes=40)
+    header = ("rotation_id,line,departure_name,departure_time,arrival_time,arrival_name,"
+              "distance,vehicle_type,temperature,level_of_loading,charging_type")
+    # vehicle type SB: 1.2 kWh/km, 250 kWh, 120 kW at Station-0
+    # first rotation arrives at 13:56 and consumes 50 %, second one 51 % of the capacity
+    trips = [
+        "1,L,Station-0,2022-03-07 13:04:00,2022-03-07 13:30:00,Station-1,52084,SB,20,0,depb",
+        "1,L,Station-1,2022-03-07 13:30:00,2022-03-07 13:56:00,Station-0,52083,SB,20,0,depb",
+        f"2,L,Station-0,{dep_2},{mid_2},Station-1,53125,SB,20,0,depb",
+        f"2,L,Station-1,{mid_2},{arr_2},Station-0,53125,SB,20,0,depb",
+    ]
+    schedule_path = tmp_path / "trips.csv"
+    schedule_path.write_text("\n".join([header] + trips))
+
+    sys.argv = ["foo", "--config", str(example_root / "configs/basic.cfg")]
+    args = util.get_args()
+    args.schedule_path = schedule_path
+    args.assign_strategy = "adaptive"
+    # time steps start at full 5 minutes (13:00, 13:05, ...)
+    args.interval = 5
+    args.signal_time_dif = 4
+    args.default_buffer_time_deps = 0
+    args.min_charging_time = 0
+    args.desired_soc_deps = 1
+    return args
 
 
 class BasicSchedule:
@@ -346,6 +387,200 @@ class TestSchedule(BasicSchedule):
         # energy consumption, but only when they reach a soc which is enough or full
         assert gen_rotations["6_3c"].vehicle_id != gen_rotations["7_3c"].vehicle_id
         assert gen_rotations["6_3c"].vehicle_id == gen_rotations["8_3c"].vehicle_id
+
+    @pytest.mark.parametrize("arrival, departure, min_charging_time, deps, expected_soc", [
+        # standing time within one time step: no charge
+        ("13:56", "13:59", 0, "D", 0.2),
+        # standing time across one step boundary: exactly one step (5 min at 1 %/min)
+        ("13:58", "14:01", 0, "D", 0.25),
+        # across two step boundaries: two steps
+        ("13:56", "14:06", 0, "D", 0.3),
+        # standing time shorter than min_charging_time: no charge
+        ("13:56", "14:05", 10, "D", 0.2),
+        # non-electrified depot: no charge
+        ("13:56", "14:06", 0, "not_electrified", 0.2),
+    ])
+    def test_soc_at_departure_time_on_grid(
+            self, arrival, departure, min_charging_time, deps, expected_soc):
+        """ The charge estimate uses the time steps that SpiceEV simulates
+
+        :param arrival: effective arrival time (hh:mm)
+        :type arrival: str
+        :param departure: departure time (hh:mm)
+        :type departure: str
+        :param min_charging_time: minimum standing time to connect [min]
+        :type min_charging_time: int
+        :param deps: depot name
+        :type deps: str
+        :param expected_soc: expected soc at departure
+        :type expected_soc: float
+        """
+        # linear charge curve: 1 % soc per minute
+        charge_curves = {"SB": {"depb": {150: np.array([[t, t / 100] for t in range(101)])}}}
+        stations = {"D": {"type": "deps"}}
+        args = Namespace(interval=5, min_charging_time=min_charging_time,
+                         cs_power_deps_depb=150, desired_soc_deps=1)
+        vehicle_data = {"SB_depb_1": {
+            "soc": 0.2, "arrival_time": datetime.fromisoformat(f"2022-03-07 {arrival}")}}
+        # time steps start at full 5 minutes (13:00, 13:05, ...)
+        simulation_start = datetime(2022, 3, 7, 13, 0)
+        soc = schedule.soc_at_departure_time(
+            "SB_depb_1", deps, datetime.fromisoformat(f"2022-03-07 {departure}"),
+            vehicle_data, stations, charge_curves, simulation_start, args)
+        assert soc == pytest.approx(expected_soc)
+
+    @pytest.mark.parametrize("departure, buffer_time, min_charging_time, n_vehicles", [
+        # 3 min standing time within one time step: enough charge if minute-exact, none on grid
+        ("13:59", None, 0, 2),
+        # 9 min standing time across one step boundary: one step is enough
+        ("14:05", None, 0, 1),
+        # buffer time (time of day) shifts the effective arrival into the departure step
+        ("14:05", {"13-14": 8, "else": 0}, 0, 2),
+        # standing time shorter than min_charging_time
+        ("14:05", None, 10, 2),
+    ])
+    def test_assign_vehicles_adaptive_on_grid(
+            self, tmp_path, departure, buffer_time, min_charging_time, n_vehicles):
+        """ adaptive dispatch only reuses a vehicle if the charge on the time grid suffices
+
+        :param tmp_path: pytest fixture for a temporary directory
+        :param departure: departure of the second rotation (hh:mm)
+        :type departure: str
+        :param buffer_time: buffer time of the depot, None for no buffer time
+        :type buffer_time: dict
+        :param min_charging_time: minimum standing time to connect [min]
+        :type min_charging_time: int
+        :param n_vehicles: expected number of vehicles
+        :type n_vehicles: int
+        """
+        args = two_depot_rotations_args(tmp_path, departure)
+        args.min_charging_time = min_charging_time
+        data_container = DataContainer().fill_with_args(args)
+        sched, args = pre_simulation(args, data_container)
+        if buffer_time is not None:
+            sched.stations["Station-0"]["buffer_time"] = buffer_time
+        sched.assign_vehicles(args)
+
+        vehicle_ids = {rot.vehicle_id for rot in sched.rotations.values()}
+        assert len(vehicle_ids) == n_vehicles
+
+    @pytest.mark.parametrize("departure, min_end_soc_adaptive, electrified, n_vehicles", [
+        # one charging step: reused vehicle ends between 2 % and 3 %
+        ("14:05", 0.0, True, 1),
+        ("14:05", 0.02, True, 1),
+        ("14:05", 0.03, True, 2),
+        # new vehicle is used even though it ends below reserve itself (49 %)
+        ("14:05", 0.5, True, 2),
+        # vehicle fully charged: reused, even though it ends below reserve
+        ("18:00", 0.5, True, 1),
+        # non-electrified departure station: reused, even though it ends below reserve
+        ("14:05", 0.5, False, 1),
+    ])
+    def test_assign_vehicles_adaptive_reserve(
+            self, tmp_path, departure, min_end_soc_adaptive, electrified, n_vehicles):
+        """ adaptive dispatch only reuses a standing vehicle if it ends above the reserve
+
+        :param tmp_path: pytest fixture for a temporary directory
+        :param departure: departure of the second rotation (hh:mm)
+        :type departure: str
+        :param min_end_soc_adaptive: soc reserve
+        :type min_end_soc_adaptive: float
+        :param electrified: whether the departure station of the rotations is electrified
+        :type electrified: bool
+        :param n_vehicles: expected number of vehicles
+        :type n_vehicles: int
+        """
+        args = two_depot_rotations_args(tmp_path, departure)
+        args.min_end_soc_adaptive = min_end_soc_adaptive
+        data_container = DataContainer().fill_with_args(args)
+        sched, args = pre_simulation(args, data_container)
+        if not electrified:
+            del sched.stations["Station-0"]
+        sched.assign_vehicles(args)
+
+        vehicle_ids = {rot.vehicle_id for rot in sched.rotations.values()}
+        assert len(vehicle_ids) == n_vehicles
+
+    @pytest.mark.parametrize("trips", ["example", "short_standing_time"])
+    def test_adaptive_no_negative_depot_rotation_from_predecessor(self, tmp_path, trips):
+        """ With adaptive dispatch, no depot rotation goes negative because of its predecessor
+
+        :param tmp_path: pytest fixture for a temporary directory
+        :param trips: example schedule or two depot rotations with 3 min standing time
+        :type trips: str
+        """
+        args = two_depot_rotations_args(tmp_path, "13:59")
+        if trips == "example":
+            args.schedule_path = example_root / "trips/trips_example.csv"
+        args.strategy_deps = "greedy"
+        data_container = DataContainer().fill_with_args(args)
+        sched, args = pre_simulation(args, data_container)
+        scen = sched.run(args)
+        generate_soc_timeseries(scen)
+
+        # negative depot rotations whose vehicle did not start fully charged
+        caused_by_predecessor = []
+        for rot_id in sched.get_negative_rotations(scen):
+            rot = sched.rotations[rot_id]
+            soc_ts, start_idx, _ = optimizer_util.get_rotation_soc(rot_id, sched, scen)
+            if rot.charging_type == "depb" and soc_ts[start_idx] < args.desired_soc_deps - 1e-6:
+                caused_by_predecessor.append(rot_id)
+        assert caused_by_predecessor == []
+
+    @pytest.mark.parametrize("assign_strategy", ["adaptive", "fixed_recharge"])
+    def test_simulation_start_frozen_at_dispatch(self, assign_strategy):
+        """ Dropping rotations after dispatch keeps the scenario start, re-dispatch recomputes it
+
+        :param assign_strategy: vehicle assignment strategy to test
+        :type assign_strategy: str
+        """
+        sys.argv = ["foo", "--config", str(example_root / "configs/basic.cfg")]
+        args = util.get_args()
+        args.assign_strategy = assign_strategy
+        data_container = DataContainer().fill_with_args(args)
+        sched, args = pre_simulation(args, data_container)
+        signal_time_dif = timedelta(minutes=args.signal_time_dif)
+
+        rotations_by_departure = sorted(sched.rotations.values(), key=lambda r: r.departure_time)
+        first_rot, second_rot = rotations_by_departure[:2]
+        assert first_rot.departure_time < second_rot.departure_time
+        start = first_rot.departure_time - signal_time_dif
+        assert sched.generate_scenario(args).start_time == start
+
+        # drop earliest rotation without re-dispatch (as in remove_negative): start is kept
+        del sched.rotations[first_rot.id]
+        assert sched.generate_scenario(args).start_time == start
+
+        # re-dispatch recomputes the start from the remaining rotations
+        sched.assign_vehicles(args)
+        start = second_rot.departure_time - signal_time_dif
+        assert sched.generate_scenario(args).start_time == start
+
+    @pytest.mark.parametrize("unfreeze", ["custom_assignment", "old_pickle"])
+    def test_simulation_start_not_frozen(self, unfreeze):
+        """ Custom assignment and old pickles compute the start from the current rotations
+
+        :param unfreeze: how the schedule ends up without a frozen start
+        :type unfreeze: str
+        """
+        sys.argv = ["foo", "--config", str(example_root / "configs/basic.cfg")]
+        args = util.get_args()
+        data_container = DataContainer().fill_with_args(args)
+        sched, args = pre_simulation(args, data_container)
+
+        if unfreeze == "custom_assignment":
+            sched.assign_vehicles_custom([
+                {"rot": rot.id, "v_id": rot.vehicle_id, "soc": 1}
+                for rot in sched.rotations.values()])
+        else:
+            # schedules pickled by older versions lack the attribute
+            del sched.simulation_start
+
+        rotations_by_departure = sorted(sched.rotations.values(), key=lambda r: r.departure_time)
+        del sched.rotations[rotations_by_departure[0].id]
+        expected = rotations_by_departure[1].departure_time - timedelta(
+            minutes=args.signal_time_dif)
+        assert sched.generate_scenario(args).start_time == expected
 
     @pytest.mark.parametrize("assign_strategy", ["adaptive", "fixed_recharge"])
     def test_assign_vehicles_type_name_is_suffix(self, assign_strategy):
