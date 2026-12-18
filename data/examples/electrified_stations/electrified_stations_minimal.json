@@ -11,7 +11,8 @@
         "type": "opps",
         "n_charging_stations": null,
         "price_csv": {
-            "csv_file": "data/examples/costs/price_timeseries.csv"
+            "csv_file": "data/examples/costs/price_timeseries.csv",
+            "factor": 1
         }
     }
 }

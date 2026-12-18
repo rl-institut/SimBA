@@ -3,21 +3,24 @@
         "type": "deps",  // type: "deps" or "opps"
         "n_charging_stations": null,  // nr of charging stataions, "null" for unlimited
         "price_csv": {
-            "csv_file": "data/examples/costs/price_timeseries.csv"
+            "csv_file": "data/examples/costs/price_timeseries.csv",
+            "factor": 1
         }
     },
     "Station-3": {
         "type": "opps",
         "n_charging_stations": null,
         "price_csv": {
-            "csv_file": "data/examples/costs/price_timeseries.csv"
+            "csv_file": "data/examples/costs/price_timeseries.csv",
+            "factor": 1
         }
     },
     "Station-10": {
         "type": "opps",
         "n_charging_stations": null,
         "price_csv": {
-            "csv_file": "data/examples/costs/price_timeseries.csv"
+            "csv_file": "data/examples/costs/price_timeseries.csv",
+            "factor": 1
         }
     }
 }
