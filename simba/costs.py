@@ -324,8 +324,8 @@ class Costs:
                       if pv.parent == gcID])
             timeseries = vars(self.scenario).get(f"{gcID}_timeseries")
 
-            # use procurement and commodity costs read from CSV instead of SpiceEV prices, if exist
-            prices = station.get("prices", timeseries.get("price [EUR/kWh]"))
+            # procurement and commodity prices only come from a price CSV, never from signals
+            prices = station.get("prices")
 
             # Get the calculation method from args.
             cost_calculation_name = "cost_calculation_method_" + station.get("type")
@@ -334,6 +334,13 @@ class Costs:
                 # not given in config: use the same method as the charging strategy
                 default_strategy = vars(self.args)["strategy_" + station.get("type")]
                 cost_calculation_method = spice_ev.costs.DEFAULT_COST_CALCULATION[default_strategy]
+
+            # variable costs without any price series: use fixed charges from price sheet
+            no_price_series = prices is None or all(p is None for p in prices.values())
+            if cost_calculation_method.startswith("variable") and no_price_series:
+                logging.warning(f"{gcID}: {cost_calculation_method} without price series, "
+                                "using fixed charges from price sheet")
+                cost_calculation_method = cost_calculation_method.replace("variable", "fixed")
 
             # calculate costs for electricity
             try:
