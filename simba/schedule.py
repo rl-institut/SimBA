@@ -1089,7 +1089,7 @@ class Schedule:
                         grid_operator = station.get("grid_operator", "default_grid_operator")
                         grid_connectors[gc_name] = {
                             "max_power": gc_power,
-                            "cost": {"type": "fixed", "value": 0.3},
+                            "cost": {"type": "fixed", "value": 30},
                             "number_cs": station["n_charging_stations"],
                             "grid_operator": grid_operator,
                             "voltage_level": voltage_level,
@@ -1382,7 +1382,7 @@ def generate_random_price_list(gc_name, start_simulation, stop_simulation):
             "start_time": morning.isoformat(),
             "cost": {
                 "type": "fixed",
-                "value": 0.15 + random.gauss(0, 0.05)
+                "value": 15 + random.gauss(0, 5)
             }
         }, {
             # night (evening to 6 ): 5ct
@@ -1391,7 +1391,7 @@ def generate_random_price_list(gc_name, start_simulation, stop_simulation):
             "start_time": evening_by_month.isoformat(),
             "cost": {
                 "type": "fixed",
-                "value": 0.05 + random.gauss(0, 0.03)
+                "value": 5 + random.gauss(0, 3)
             }
         }]
     return events

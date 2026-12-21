@@ -1,8 +1,9 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from spice_ev.costs import find_prices
 
 from tests.test_schedule import BasicSchedule
 from simba.util import uncomment_json_file
@@ -60,6 +61,49 @@ class TestCostCalculation:
             assert (costs_vanilla.costs_per_gc[station][key] !=
                 costs_with_other_strat.costs_per_gc[station][key]), key
         """
+
+    def test_variable_without_price_series_uses_fixed(self, caplog):
+        schedule, scenario, args = BasicSchedule().basic_run()
+        with open(args.cost_parameters_path, "r") as file:
+            cost_params = uncomment_json_file(file)
+        args.cost_calculation_method_deps = "fixed_wo_plw"
+        args.cost_calculation_method_opps = "fixed_wo_plw"
+        # no price_csv: no price series at any station
+        for station in schedule.stations.values():
+            station.pop("prices", None)
+        costs_fixed = calculate_costs(cost_params, scenario, schedule, args)
+
+        args.cost_calculation_method_deps = "variable_wo_plw"
+        args.cost_calculation_method_opps = "variable_wo_plw"
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            costs_fallback = calculate_costs(cost_params, scenario, schedule, args)
+        fallback_warnings = [r for r in caplog.records if "without price series" in r.message]
+        assert len(fallback_warnings) == len(costs_fixed.gcs)
+        assert costs_fallback.costs_per_gc["cumulated"]["c_el_annual"] > 0
+
+        # both series set to the price-sheet constants (commodity lookup as in SpiceEV)
+        interval_h = scenario.interval.total_seconds() / 3600
+        for gc_id, gc in costs_fixed.gcs.items():
+            timeseries = vars(scenario)[f"{gc_id}_timeseries"]
+            supply = [max(-p, 0) for p in timeseries["grid supply [kW]"]]
+            n = len(supply)
+            fraction_year = n * scenario.interval / timedelta(days=365)
+            energy_pa = sum(supply) * interval_h / fraction_year
+            utilization = energy_pa / max(supply) if max(supply) > 0 else 0
+            sheet = cost_params[gc.grid_operator]
+            commodity, _, _ = find_prices(sheet, None, gc.voltage_level, utilization, energy_pa)
+            schedule.stations[gc_id]["prices"] = {
+                "procurement": [sheet["power_procurement"]["charge"]] * n,
+                "commodity": [commodity] * n,
+            }
+        costs_constant = calculate_costs(cost_params, scenario, schedule, args)
+
+        for gc_id in costs_fixed.gcs:
+            for key in ["c_el_procurement_annual", "c_el_energy_price_annual", "c_el_annual"]:
+                fixed = costs_fixed.costs_per_gc[gc_id][key]
+                assert costs_fallback.costs_per_gc[gc_id][key] == pytest.approx(fixed), key
+                assert costs_constant.costs_per_gc[gc_id][key] == pytest.approx(fixed), key
 
 
 class TestStorageCorrectionUnit:
