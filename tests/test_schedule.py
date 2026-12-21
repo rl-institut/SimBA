@@ -673,7 +673,7 @@ class TestSchedule(BasicSchedule):
         sum_grid_power_with_red = -sum(timeseries_with_reduction["grid supply [kW]"][idx_slice])
         assert sum_grid_power_no_red > sum_grid_power_with_red
 
-    def test_get_price_list_from_csv(self, tmp_path):
+    def test_get_price_list_from_csv(self, tmp_path, caplog):
         # wrong file given
         assert len(schedule.get_price_list_from_csv({'csv_file': 'does-not-exist'})) == 0
 
@@ -685,10 +685,12 @@ class TestSchedule(BasicSchedule):
                 '2022-03-07 01:00:00, 2',
                 '2022-03-07 02:00:00, 3']))
 
-        # just file given
+        # just file given: warning, last column read as procurement
+        caplog.clear()
         prices = schedule.get_price_list_from_csv({'csv_file': tmp_path / 'price.csv'})
         assert len(prices) == 3
-        assert prices[0] == ['2022-03-07 00:00:00', (None, 1.0, None)]
+        assert prices[0] == ['2022-03-07 00:00:00', (1.0, None, None)]
+        assert any("last column read as procurement" in r.message for r in caplog.records)
 
         # change column
         with pytest.raises(KeyError):
@@ -706,7 +708,18 @@ class TestSchedule(BasicSchedule):
             'csv_file': tmp_path / 'price.csv',
             'factor': 1.5
         })
-        assert prices[0][1] == (None, 1.5, None)
+        assert prices[0][1] == (1.5, None, None)
+
+    def test_get_price_list_from_csv_virtual_only(self, tmp_path, caplog):
+        with open(tmp_path / 'price.csv', 'w') as f:
+            f.write('date,virtual,other\n2022-03-07 00:00:00,4,9\n2022-03-07 01:00:00,-2,9\n')
+        caplog.clear()
+        prices = schedule.get_price_list_from_csv({
+            'csv_file': tmp_path / 'price.csv', 'virtual_column': 'virtual'})
+        assert [p[1] for p in prices] == [(None, None, 4.0), (None, None, -2.0)]
+        # neither the "last column" fallback nor the "only one of" warning
+        assert not any("last column" in r.message or "only one of" in r.message
+                       for r in caplog.records)
 
     def test_generate_event_list_from_prices(self):
         prices = [
@@ -796,9 +809,9 @@ class TestSchedule(BasicSchedule):
         options = record_strategy_options(monkeypatch)
         sched, scen, args = self.basic_run()
         components = options[-1]["oemof_price_components"]
-        # Station-0: procurement, commodity and virtual columns; Station-3: last column of CSV
-        # (commodity); other stations: no price CSV (random prices)
-        expected = {"Station-0": ["procurement", "commodity"], "Station-3": ["commodity"]}
+        # Station-0: procurement, commodity and virtual columns; Station-3: procurement column;
+        # other stations: no price CSV (random prices)
+        expected = {"Station-0": ["procurement", "commodity"], "Station-3": ["procurement"]}
         assert set(components) == set(scen.components.grid_connectors)
         for gc_id, gc_components in components.items():
             assert gc_components == expected.get(gc_id)
@@ -813,6 +826,16 @@ class TestSchedule(BasicSchedule):
         components = options[-1]["oemof_price_components"]
         assert components["Station-0"] == ["procurement"]
         assert components["Station-3"] == ["commodity"]
+        # virtual only: no components, but plotted (not None); price signal is the virtual column
+        with open(tmp_path / "virtual.csv", "w") as f:
+            f.write("virtual,other\n7,99\n")
+        sched.stations["Station-0"]["price_csv"] = {
+            "csv_file": tmp_path / "virtual.csv", "virtual_column": "virtual",
+            # one price step covering the whole simulation
+            "start_time": scen.start_time.isoformat(), "step_duration_s": 10 ** 7}
+        scen = sched.run(args)
+        assert options[-1]["oemof_price_components"]["Station-0"] == []
+        assert set(scen.prices["Station-0"]) == {7}
         # price CSV not found
         sched.stations["Station-3"]["price_csv"] = {"csv_file": tmp_path / "missing.csv"}
         sched.run(args)

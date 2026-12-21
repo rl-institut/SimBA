@@ -383,9 +383,9 @@ Each station can optionally be given an energy price time series with the key "p
         "csv_file": "data/examples/costs/price_timeseries_extended.csv",  // path to price csv
         "start_time": "2022-03-07 00:00:00",  // optional: if not given, use the timestamps in the first column
         "step_duration_s": 21600,  // timestep in seconds, required if start_time is given
-        "procurement_column": "procurement",  // optional: column with procurement prices
-        "commodity_column": "commodity",  // optional: column with commodity charges
-        "virtual_column": "virtual",  // optional: column with virtual costs
+        "procurement_column": "procurement",  // column with procurement prices
+        "commodity_column": "commodity",  // column with commodity charges
+        "virtual_column": "virtual",  // column with virtual costs (at least one of the three columns must be given)
         "factor": 1  // optional: factor to multiply all column values, default 1
     }
 
@@ -393,7 +393,9 @@ All prices are given in **ct/kWh after multiplication with "factor"**. If a CSV 
 
 * The sum of procurement, commodity and virtual costs per timestep is the price signal the charging strategies (e.g. balanced_market) react to.
 * At most procurement and commodity prices are used in the :ref:`cost_calculation`, depending on the cost calculation method. Virtual costs only steer the charging strategy and are never billed.
-* If only one of "procurement_column" and "commodity_column" is given, the other charge is taken from the :ref:`cost_params`. If neither is given, the last column of the CSV is read as commodity charge (with a warning).
+* At least one of "procurement_column", "commodity_column" and "virtual_column" must be given; a single "virtual_column" is allowed. If none is given, a warning is logged and the last column of the CSV is read as procurement price (before: commodity charge). The deprecated key "column" is read as "commodity_column".
+* If only one of "procurement_column" and "commodity_column" is given, the other charge is taken from the :ref:`cost_params` (with a warning). With virtual costs only, both are taken from the :ref:`cost_params`, and the cost calculation methods "variable_wo_plw" and "variable_w_plw" fall back to the fixed methods (see below).
+* The summed price is shown in the power plot of the station (see :ref:`generate_report`). It includes virtual costs (never billed) and no constant parts from the :ref:`cost_params` (e.g. fixed commodity price, fees, levies), so it is not necessarily the billed or optimized price.
 
 Stations without "price_csv" get pseudo-random price signals for the charging strategy. These are never billed: the cost calculation methods "variable_wo_plw" and "variable_w_plw" need a price time series, so for such stations (and for stations whose price CSV file is missing or empty) a warning is logged and the costs are calculated with the matching fixed method ("fixed_wo_plw" or "fixed_w_plw"), i.e. with the fixed charges from the :ref:`cost_params`.
 

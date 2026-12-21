@@ -35,6 +35,7 @@ Template:
 ### Changed
 - **Breaking:** all energy prices are in ct/kWh, including `price_csv` values after `factor` (requires SpiceEV `dev` with ct/kWh price series); capex per kWh stays in €/kWh
 - example price time series scaled to ct/kWh, `price_csv` `factor` set to 1 in all examples
+- **Breaking:** `price_csv` with only `virtual_column` is read correctly (before: last column read as commodity); without any column name the last column is read as procurement price (before: commodity), with a warning. Example `price_csv` entries now name `procurement_column`
 - random price signals and default grid connector cost in ct/kWh
 - extended GC power plot shows the price of every station with a `price_csv` (sum of its columns), for all strategies; pseudo-random prices (no `price_csv`) are no longer plotted, also not for balanced_market
 - `variable_*` cost calculation without price series falls back to the matching `fixed_*` method with a warning (previously electricity costs were reported as 0)
