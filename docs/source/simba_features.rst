@@ -93,7 +93,7 @@ The generation of the report is implemented as a mode, that can be activated wit
 The generation of the report can be modified using flags in :ref:`config`.
 
 1. If ``cost_calculation`` is set, each report will also generate the file "summary_vehicles_costs.csv".
-2. If ``extended_output_plots`` is set, more plots will be saved to "extended_plots" in the report directory. These plots include the number of active rotations over time, a distribution of charge types, histograms of rotation consumption and distance as well as station-specific power levels.
+2. If ``extended_output_plots`` is set, more plots will be saved to "extended_plots" in the report directory. These plots include the number of active rotations over time, a distribution of charge types, histograms of rotation consumption and distance as well as station-specific power levels. The power plot of a station also shows its energy price if the station has a ``price_csv`` (sum of the given CSV columns), for every charging strategy; stations without a price series show no price. This price includes virtual costs (never billed) and no constant parts from the cost parameters (e.g. fixed commodity price, fees, levies), so it is not necessarily the billed or optimized price.
 
 Default outputs
 ###############

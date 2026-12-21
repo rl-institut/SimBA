@@ -1160,6 +1160,7 @@ class Schedule:
         random.seed(args.seed)
         # price components in the summed price signal per GC (None: no price series), for
         # SpiceEV strategy oemof_solph (virtual costs are part of the sum, but not reported)
+        # and the price line of the GC power plot
         self.price_components = dict()
         for gc_name in grid_connectors.keys():
             price_csv = self.stations[gc_name].get("price_csv")
@@ -1390,13 +1391,12 @@ def get_price_list_from_csv(price_csv_dict, gc_name=None):
                         'use procurement_column and commodity_column instead.')
         if commodity_column is None:
             commodity_column = column
-    # backup: if neither procurement_column nor commodity_column was given,
-    # use values from last column in CSV as commodity prices
-    use_last_column = procurement_column is None and commodity_column is None
+    # backup: if no column was named, read the last column in CSV as procurement prices
+    use_last_column = (procurement_column is None and commodity_column is None
+                       and virtual_column is None)
     if use_last_column:
-        logging.warning(f'Price CSV for {gc_name}: Please specify procurement_column and/or'
-                        f' commodity_column. Now, the last column in csv was interpreted as '
-                        f'commodity price')
+        logging.warning(f'Price CSV for {gc_name}: none of procurement_column, commodity_column '
+                        f'and virtual_column given, last column read as procurement price')
 
     with csv_path.open('r', newline='', encoding='utf-8') as csvfile:
         reader = csv.DictReader(csvfile, delimiter=',', quotechar='"')
@@ -1407,7 +1407,7 @@ def get_price_list_from_csv(price_csv_dict, gc_name=None):
             commodity = None
             virtual = None
             if use_last_column:
-                commodity = float(row_values[-1]) * factor
+                procurement = float(row_values[-1]) * factor
             else:
                 if procurement_column is not None:
                     procurement = float(row[procurement_column]) * factor

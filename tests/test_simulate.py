@@ -7,9 +7,10 @@ import pytest
 import sys
 import warnings
 
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 from spice_ev.report import aggregate_timeseries
 
-from simba import util
+from simba import report, util
 from simba.costs import calculate_costs
 from simba.simulate import simulate, modes_simulation
 from tests.helpers import record_strategy_options
@@ -499,6 +500,113 @@ class TestSimulate:
             ]:
                 assert (tmp_path / f"report_1/extended_plots/{expected_file}").exists(), (
                     f"{expected_file} not found in extended plots")
+
+    def get_power_figures(self, tmp_path, monkeypatch, stations, strategy_deps="greedy"):
+        # simulate with extended plots, return GC power plot figures per GC
+        stations_path = tmp_path / "electrified_stations.json"
+        stations_path.write_text(json.dumps(stations))
+        args = self.get_args()
+        args.mode = ["report"]
+        args.output_path = tmp_path
+        args.show_plots = False
+        args.cost_calculation = False
+        args.extended_output_plots = True
+        args.electrified_stations_path = stations_path
+        args.strategy_deps = strategy_deps
+        args.strategy_opps = "greedy"
+        figures = []
+        close = report.plt.close
+
+        def capture_close(fig=None):
+            # keep closed figures for inspection
+            if isinstance(fig, report.plt.Figure):
+                figures.append(fig)
+            close(fig)
+        monkeypatch.setattr(report.plt, "close", capture_close)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            simulate(args)
+        power_figures = dict()
+        for fig in figures:
+            title = fig.axes[0].get_title()
+            if title.startswith("Power: "):
+                power_figures[title[len("Power: "):]] = fig
+        return power_figures
+
+    def get_price_axes(self, fig):
+        return [a for a in fig.axes if a.get_ylabel() == "price [ct/kWh]"]
+
+    def get_stations(self):
+        with open(example_path / "electrified_stations/electrified_stations.json") as f:
+            return util.uncomment_json_file(f)
+
+    def test_extended_plot_price_any_strategy(self, tmp_path, monkeypatch):
+        # price CSV: price plotted with greedy, no price CSV: random prices not plotted
+        stations = self.get_stations()
+        stations["Station-0"]["price_csv"]["csv_file"] = str(
+            example_path / "costs/price_timeseries_extended.csv")
+        figures = self.get_power_figures(tmp_path, monkeypatch, stations)
+        assert len(self.get_price_axes(figures["Station-0"])) == 1
+        assert self.get_price_axes(figures["Station-10"]) == []
+
+    def test_extended_plot_no_price_series(self, tmp_path, monkeypatch, caplog):
+        # balanced_market without price CSV, missing price CSV: no price plotted
+        stations = self.get_stations()
+        del stations["Station-0"]["price_csv"]
+        stations["Station-3"]["price_csv"]["csv_file"] = str(tmp_path / "missing.csv")
+        with caplog.at_level(logging.WARNING):
+            figures = self.get_power_figures(
+                tmp_path, monkeypatch, stations, strategy_deps="balanced_market")
+        assert self.get_price_axes(figures["Station-0"]) == []
+        assert self.get_price_axes(figures["Station-3"]) == []
+        assert not any("all prices are 0" in r.getMessage() for r in caplog.records)
+
+    def test_extended_plot_zero_prices(self, tmp_path, monkeypatch, caplog):
+        # price series with all prices 0: warning, no price plotted
+        csv_path = tmp_path / "zero_prices.csv"
+        csv_path.write_text("time,procurement\n2022-03-07 00:00:00,0\n2022-03-09 00:00:00,0\n")
+        stations = self.get_stations()
+        stations["Station-0"]["price_csv"] = {
+            "csv_file": str(csv_path), "procurement_column": "procurement"}
+        with caplog.at_level(logging.WARNING):
+            figures = self.get_power_figures(tmp_path, monkeypatch, stations)
+        assert self.get_price_axes(figures["Station-0"]) == []
+        assert any(r.getMessage().startswith("Plot GC power: Station-0 has a price series, but")
+                   for r in caplog.records)
+
+    def test_extended_plot_negative_prices_aligned(self, tmp_path, monkeypatch):
+        # price axis with larger negative share than power axis: not clipped, zero lines aligned
+        csv_path = tmp_path / "negative_prices.csv"
+        csv_path.write_text("time,procurement\n2022-03-07 00:00:00,-100\n"
+                            "2022-03-08 00:00:00,5\n2022-03-09 00:00:00,-50\n")
+        stations = self.get_stations()
+        stations["Station-0"]["price_csv"] = {
+            "csv_file": str(csv_path), "procurement_column": "procurement"}
+        fig = self.get_power_figures(tmp_path, monkeypatch, stations)["Station-0"]
+        price_ax, = self.get_price_axes(fig)
+        assert price_ax.get_ylim()[0] <= -100
+        # power, price and battery axis
+        assert len(fig.axes) == 3
+        ratios = [a.get_ylim()[0] / a.get_ylim()[1] for a in fig.axes]
+        assert ratios == pytest.approx([ratios[0]] * 3)
+
+    def test_extended_plot_legend_right_of_battery_axis(self, tmp_path, monkeypatch):
+        # price and battery: legend right of offset battery axis (incl. labels) and inside figure
+        stations = self.get_stations()
+        stations["Station-0"]["price_csv"]["csv_file"] = str(
+            example_path / "costs/price_timeseries_extended.csv")
+        figures = self.get_power_figures(tmp_path, monkeypatch, stations)
+        fig = figures["Station-0"]
+        # closed figure has no renderer: attach a new canvas
+        renderer = FigureCanvasAgg(fig).get_renderer()
+        bat_ax, = [a for a in fig.axes if a.get_ylabel() == "stored battery energy [kWh]"]
+        legend = fig.axes[0].get_legend().get_window_extent(renderer)
+        assert legend.x0 >= bat_ax.get_tightbbox(renderer).x1
+        assert legend.x1 <= fig.bbox.x1
+        # price without battery: legend position unchanged
+        ax = figures["Station-3"].axes[0]
+        anchor = ax.get_legend().get_bbox_to_anchor().transformed(ax.transAxes.inverted())
+        assert anchor.x0 == pytest.approx(1.2)
 
     def test_create_trips_in_report(self, tmp_path):
         # create_trips_in_report option: must generate valid input trips.csv

@@ -12,6 +12,7 @@
         "n_charging_stations": null,
         "price_csv": {
             "csv_file": "data/examples/costs/price_timeseries.csv",
+            "procurement_column": "procurement",
             "factor": 1
         }
     }
