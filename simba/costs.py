@@ -386,7 +386,6 @@ class Costs:
                 # not given in config: use the same method as the charging strategy
                 default_strategy = vars(self.args)["strategy_" + station.get("type")]
                 cost_calculation_method = spice_ev.costs.DEFAULT_COST_CALCULATION[default_strategy]
-            self.el_cost_inputs[gcID] = {"method": cost_calculation_method, "prices": prices}
 
             # variable costs without any price series: use fixed charges from price sheet
             no_price_series = prices is None or all(p is None for p in prices.values())
@@ -394,6 +393,7 @@ class Costs:
                 logging.warning(f"{gcID}: {cost_calculation_method} without price series, "
                                 "using fixed charges from price sheet")
                 cost_calculation_method = cost_calculation_method.replace("variable", "fixed")
+            self.el_cost_inputs[gcID] = {"method": cost_calculation_method, "prices": prices}
 
             # calculate costs for electricity
             try:
