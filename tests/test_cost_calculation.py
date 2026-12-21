@@ -338,7 +338,7 @@ class TestStorageCorrectionIntegration:
                 expected if gc == last_gc else 0), gc
 
     def test_variable_and_market_methods_with_price_csv(self):
-        # Station-0 has a price CSV with procurement and commodity, Station-3 only commodity
+        # Station-0 has a price CSV with procurement and commodity, Station-3 only procurement
         schedule, scenario, args, cost_params = self._basic_setup()
         bat_id = "Station-0 storage"
         n = scenario.n_intervals
