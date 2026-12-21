@@ -38,6 +38,7 @@ Template:
 - **Breaking:** `price_csv` with only `virtual_column` is read correctly (before: last column read as commodity); without any column name the last column is read as procurement price (before: commodity), with a warning. Example `price_csv` entries now name `procurement_column`
 - random price signals and default grid connector cost in ct/kWh
 - extended GC power plot shows the price of every station with a `price_csv` (sum of its columns), for all strategies; pseudo-random prices (no `price_csv`) are no longer plotted, also not for balanced_market
+- extended GC power plot: aligning the zero lines of power, price and battery axes no longer clips the price or battery axis (e.g. negative prices); with price and stationary battery, the legend is placed right of the battery axis instead of on top of it
 - `variable_*` cost calculation without price series falls back to the matching `fixed_*` method with a warning (previously electricity costs were reported as 0)
 - absolute `charging_curve` / `discharge_curve` (kW) of vehicle types stay a regular input: converted to C-rate once on input with the given capacity, so the power scales with later capacity changes; giving both forms aborts
 - absolute `charging_curve` / `discharge_curve` (kW) of stationary batteries deprecated: converted once on input with the given capacity, with a warning showing the converted curve. The example station battery uses a C-rate curve (rounded: 0.17 C = 51 kW instead of 50 kW), the example vehicle types stay in kW (same results as before)
