@@ -350,6 +350,33 @@ The data is structured as a .json where the top level key represents the station
 
 Furthermore, the energy system at each station can be characterized in terms of local power generation ("energy_feed_in"), local external loads ("external_load") or local stationary electric power storage ("battery"). An example that displays all further parameters and the specification of the local energy systems is given at "data/examples/electrified_stations.json".
 
+.. _price_csv:
+
+Price time series
+#################
+
+Each station can optionally be given an energy price time series with the key "price_csv":
+
+.. code-block:: json
+
+    "price_csv": {
+        "csv_file": "data/examples/costs/price_timeseries_extended.csv",  // path to price csv
+        "start_time": "2022-03-07 00:00:00",  // optional: if not given, use the timestamps in the first column
+        "step_duration_s": 21600,  // timestep in seconds, required if start_time is given
+        "procurement_column": "procurement",  // optional: column with procurement prices
+        "commodity_column": "commodity",  // optional: column with commodity charges
+        "virtual_column": "virtual",  // optional: column with virtual costs
+        "factor": 1  // optional: factor to multiply all column values, default 1
+    }
+
+All prices are given in **ct/kWh after multiplication with "factor"**. If a CSV is given in €/kWh, set "factor" to 100.
+
+* The sum of procurement, commodity and virtual costs per timestep is the price signal the charging strategies (e.g. balanced_market) react to.
+* At most procurement and commodity prices are used in the :ref:`cost_calculation`, depending on the cost calculation method. Virtual costs only steer the charging strategy and are never billed.
+* If only one of "procurement_column" and "commodity_column" is given, the other charge is taken from the :ref:`cost_params`. If neither is given, the last column of the CSV is read as commodity charge (with a warning).
+
+Stations without "price_csv" get pseudo-random price signals for the charging strategy. These are never billed: the cost calculation methods "variable_wo_plw" and "variable_w_plw" need a price time series, so for such stations (and for stations whose price CSV file is missing or empty) a warning is logged and the costs are calculated with the matching fixed method ("fixed_wo_plw" or "fixed_w_plw"), i.e. with the fixed charges from the :ref:`cost_params`.
+
 
 .. _cost_params:
 
@@ -408,6 +435,9 @@ In order to run the :ref:`cost_calculation`, all cost parameters are to be defin
     }
 
 All remaining parameters such as grid fees or energy taxes are described in the example file.
+
+.. note::
+   Units: investments are given in €, investments per capacity in €/kW or €/kWh (e.g. "cost_per_kWh", "capex_per_kWh"). Energy prices, i.e. all per-kWh charges and fees in the price sheet (e.g. "commodity_charge_ct/kWh") and the :ref:`price_csv`, are given in **ct/kWh**.
 
 
 .. _station_geo_data:
