@@ -1083,6 +1083,20 @@ class Costs:
                 row.append(self.vehicles_per_gc.get(col, {}).get(key, 0))
             output.append(row)
 
+        # capacity of stationary storage, only if optimized by oemof_solph at any gc
+        storage_row = None
+        if getattr(self.schedule, "storage_sizing_gcs", None):
+            storage_row = ["stationary storage capacity", "kWh"]
+            capacities = {gc: self.schedule.stations.get(gc, {}).get("battery", {}).get("capacity")
+                          for gc in self.gcs}
+            # no storage (or 0 kWh, i.e. not simulated): empty field
+            capacities = {gc: c for gc, c in capacities.items() if c}
+            for col in self.get_columns():
+                value = (sum(capacities.values()) if col == self.CUMULATED
+                         else capacities.get(col))
+                storage_row.append(
+                    "" if value is None else round(value, self.rounding_precision))
+
         # Take a single station and take the cost parameters
         cost_parameters = self.get_gc_cost_variables()
         for key in cost_parameters:
@@ -1096,4 +1110,6 @@ class Costs:
                 except TypeError:
                     row.append(num)
             output.append(row)
+            if key == "max_power_in_plw" and storage_row is not None:
+                output.append(storage_row)
         return output

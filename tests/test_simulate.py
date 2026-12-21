@@ -168,6 +168,57 @@ class TestSimulate:
         assert battery.loading_curve.max_power == pytest.approx(0.5 * capacity)
         assert schedule.stations["Station-0"]["battery"]["capacity"] == pytest.approx(capacity)
 
+    def test_storage_capacity_in_cost_report(self, tmp_path, monkeypatch):
+        # depots: storage sized at Station-0, fixed at Station-3, no storage at Station-10
+        args = self.get_storage_sizing_args(tmp_path, monkeypatch)
+        with open(example_path / "electrified_stations/electrified_stations.json") as f:
+            stations = util.uncomment_json_file(f)
+        for station in stations.values():
+            station["type"] = "deps"
+        stations["Station-0"]["battery"] = {
+            "charging_curve_c_rate": [[0, 0.5], [1, 0.5]], "capacity": 100, "soc": 0}
+        stations["Station-3"]["battery"] = {
+            "charging_curve_c_rate": [[0, 0.5], [1, 0.5]], "capacity": 50, "soc": 0}
+        assert "battery" not in stations["Station-10"]
+        args.electrified_stations_path.write_text(json.dumps(stations))
+        objective = json.loads(args.oemof_objective_path.read_text())
+        objective["gc_overrides"] = [
+            {"gcs": ["Station-3"], "stationary_storage_sizing": {"weight": 0}}]
+        args.oemof_objective_path.write_text(json.dumps(objective))
+        cost_params = json.loads((example_path / "costs/cost_params.json").read_text())
+
+        def storage_rows():
+            costs = calculate_costs(cost_params, scenario, schedule, args)
+            output = costs.to_csv_lists()
+            parameters = [row[0] for row in output]
+            rows = [row for row in output if row[0] == "stationary storage capacity"]
+            return output[0], parameters, rows
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            schedule, scenario = simulate(args)
+        assert schedule.storage_sizing_gcs == ["Station-0"]
+        capacity = schedule.stations["Station-0"]["battery"]["capacity"]
+        header, parameters, rows = storage_rows()
+        assert len(rows) == 1
+        # between max_power_in_plw and maximum Nr charging stations
+        i = parameters.index("stationary storage capacity")
+        assert parameters[i - 1:i + 2] == [
+            "max_power_in_plw", "stationary storage capacity", "maximum Nr charging stations"]
+        row = dict(zip(header, rows[0]))
+        assert row["unit"] == "kWh"
+        assert row["Station-0"] == round(capacity, 2)
+        # not optimized at this gc, but storage: value given
+        assert row["Station-3"] == 50
+        # no storage at gc, no gc: empty
+        assert row["Station-10"] == row["garage"] == row["Non_electrified_station"] == ""
+        assert row["cumulated"] == round(capacity + 50, 2)
+
+        # run without sizing: no row
+        scenario = schedule.run(args, mode="greedy")
+        assert schedule.storage_sizing_gcs == []
+        assert storage_rows()[2] == []
+
     @staticmethod
     def assert_no_storage_costs(schedule, scenario, args):
         cost_params = json.loads((example_path / "costs/cost_params.json").read_text())

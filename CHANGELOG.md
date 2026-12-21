@@ -25,6 +25,7 @@ Template:
 - capex rates of grid connection (EUR/kW/a) and stationary storage (EUR/kWh/a) per station computed from `cost_params.json` and passed to SpiceEV as strategy option `oemof_objective_rates` in every simulation run; rates that can't be computed are logged per station (only if oemof_solph is used)
 - price components (procurement, commodity) contained in the price time series per station passed to SpiceEV as strategy option `oemof_price_components`
 - storage capacity optimized by oemof_solph written to the station's battery and used by cost calculation, report and later runs
+- row "stationary storage capacity" in summary_vehicles_costs.csv (capacity per station and cumulated), only if a storage capacity was optimized by oemof_solph
 - example config `data/examples/configs/oemof_strategy.cfg` with `oemof_objective.json`, `electrified_stations_depot.json` and `rotation_filter_oemof.csv`
 - documentation of oemof_solph in SimBA: config option, oemof objective file, cost parameters used by the objective, interplay with distributed, optimization vs. cost calculation method, optimized storage capacity
 - config option `data_dir`: base directory for relative input and output paths ([#242](https://github.com/rl-institut/SimBA/pull/242))

@@ -76,6 +76,8 @@ class Schedule:
         self.time_windows = None
         # price components in the price signal per GC (set in generate_scenario)
         self.price_components = dict()
+        # GCs whose stationary storage capacity was optimized by oemof_solph in the last run
+        self.storage_sizing_gcs = []
 
         # numeric charging curves for min standing time, set by fixed_recharge vehicle assignment
         self.recharge_curves = None
@@ -282,9 +284,11 @@ class Schedule:
         # storage capacity optimized by oemof_solph: used by costs, reports and later runs
         # (C-rate curve kept, 0 kWh means no storage in later runs)
         strategy = scenario.strat.strat_deps if mode == "distributed" else scenario.strat
+        self.storage_sizing_gcs = []
         for b_id, capacity in getattr(strategy, "storage_capacities", dict()).items():
             gc_name = scenario.components.batteries[b_id].parent
             self.stations[gc_name]["battery"]["capacity"] = capacity
+            self.storage_sizing_gcs.append(gc_name)
         return scenario
 
     def set_charging_type(self, ct, rotation_ids=None):

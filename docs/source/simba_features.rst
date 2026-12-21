@@ -93,6 +93,9 @@ report use it. Later modes that simulate again use the optimized capacity with t
 optimize it again starting from it. An optimized capacity of 0 kWh means no storage
 for good: the cost calculation treats the station as without storage (no ``capex_fix``) and later runs create no
 storage there. A battery with capacity 0 in the :ref:`electrified_stations` is treated the same way.
+If the capacity was optimized at any station in the simulation of a report, summary_vehicles_costs.csv contains the
+row "stationary storage capacity" [kWh] (after "max_power_in_plw"): the capacity of each station with stationary
+storage, optimized or not, and their sum in "cumulated". Stations without storage are left empty.
 
 .. _generate_report:
 
