@@ -616,9 +616,9 @@ def plot_gc_power_timeseries(extended_plots_path, scenario, schedule, args):
             "battery power [kW]",
             "bat. stored energy [kWh]",
         ]
-        # for stations simulated with balanced market, plot price as well
-        station = schedule.stations[gcID]
-        plot_price = vars(args).get(f"strategy_{station['type']}") == "balanced_market"
+        # plot price if read from a price CSV (sum of its columns), independent of the strategy
+        # (getattr: schedules from older pickles have no price_components)
+        plot_price = getattr(schedule, "price_components", {}).get(gcID) is not None
         if plot_price:
             headers.append("price [ct/kWh]")
 
@@ -672,7 +672,9 @@ def plot_gc_power_timeseries(extended_plots_path, scenario, schedule, args):
                 ax.plot(time_values, header_values, label=_(header))
 
         if plot_price and not has_prices:
-            logging.error(f"Plot GC power: {gcID} simulated with balanced_market, but has no price")
+            # price column is dropped by SpiceEV if all prices are 0
+            logging.warning(f"Plot GC power: {gcID} has a price series, but all prices are 0, "
+                            "price not plotted")
 
         # align y axis so that 0 is shared
         # (limits not necessary, as power, energy and prices can't be compared directly)

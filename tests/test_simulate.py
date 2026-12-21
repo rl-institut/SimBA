@@ -9,7 +9,7 @@ import warnings
 
 from spice_ev.report import aggregate_timeseries
 
-from simba import util
+from simba import report, util
 from simba.costs import calculate_costs
 from simba.simulate import simulate, modes_simulation
 from tests.helpers import record_strategy_options
@@ -499,6 +499,79 @@ class TestSimulate:
             ]:
                 assert (tmp_path / f"report_1/extended_plots/{expected_file}").exists(), (
                     f"{expected_file} not found in extended plots")
+
+    def get_price_axes(self, tmp_path, monkeypatch, stations, strategy_deps="greedy"):
+        # simulate with extended plots, return price axis labels of GC power plots per GC
+        stations_path = tmp_path / "electrified_stations.json"
+        stations_path.write_text(json.dumps(stations))
+        args = self.get_args()
+        args.mode = ["report"]
+        args.output_path = tmp_path
+        args.show_plots = False
+        args.cost_calculation = False
+        args.extended_output_plots = True
+        args.electrified_stations_path = stations_path
+        args.strategy_deps = strategy_deps
+        args.strategy_opps = "greedy"
+        figures = []
+        close = report.plt.close
+
+        def capture_close(fig=None):
+            # keep closed figures for inspection
+            if isinstance(fig, report.plt.Figure):
+                figures.append(fig)
+            close(fig)
+        monkeypatch.setattr(report.plt, "close", capture_close)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            simulate(args)
+        price_axes = dict()
+        for fig in figures:
+            title = fig.axes[0].get_title()
+            if not title.startswith("Power: "):
+                # not a GC power plot
+                continue
+            price_axes[title[len("Power: "):]] = [
+                a for a in fig.axes if a.get_ylabel() == "price [ct/kWh]"]
+        return price_axes
+
+    def get_stations(self):
+        with open(example_path / "electrified_stations/electrified_stations.json") as f:
+            return util.uncomment_json_file(f)
+
+    def test_extended_plot_price_any_strategy(self, tmp_path, monkeypatch):
+        # price CSV: price plotted with greedy, no price CSV: random prices not plotted
+        stations = self.get_stations()
+        stations["Station-0"]["price_csv"]["csv_file"] = str(
+            example_path / "costs/price_timeseries_extended.csv")
+        price_axes = self.get_price_axes(tmp_path, monkeypatch, stations)
+        assert len(price_axes["Station-0"]) == 1
+        assert price_axes["Station-10"] == []
+
+    def test_extended_plot_no_price_series(self, tmp_path, monkeypatch, caplog):
+        # balanced_market without price CSV, missing price CSV: no price plotted
+        stations = self.get_stations()
+        del stations["Station-0"]["price_csv"]
+        stations["Station-3"]["price_csv"]["csv_file"] = str(tmp_path / "missing.csv")
+        with caplog.at_level(logging.WARNING):
+            price_axes = self.get_price_axes(
+                tmp_path, monkeypatch, stations, strategy_deps="balanced_market")
+        assert price_axes["Station-0"] == []
+        assert price_axes["Station-3"] == []
+        assert not any("all prices are 0" in r.getMessage() for r in caplog.records)
+
+    def test_extended_plot_zero_prices(self, tmp_path, monkeypatch, caplog):
+        # price series with all prices 0: warning, no price plotted
+        csv_path = tmp_path / "zero_prices.csv"
+        csv_path.write_text("time,procurement\n2022-03-07 00:00:00,0\n2022-03-09 00:00:00,0\n")
+        stations = self.get_stations()
+        stations["Station-0"]["price_csv"] = {
+            "csv_file": str(csv_path), "procurement_column": "procurement"}
+        with caplog.at_level(logging.WARNING):
+            price_axes = self.get_price_axes(tmp_path, monkeypatch, stations)
+        assert price_axes["Station-0"] == []
+        assert any(r.getMessage().startswith("Plot GC power: Station-0 has a price series, but")
+                   for r in caplog.records)
 
     def test_create_trips_in_report(self, tmp_path):
         # create_trips_in_report option: must generate valid input trips.csv

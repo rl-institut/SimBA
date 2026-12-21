@@ -1160,6 +1160,7 @@ class Schedule:
         random.seed(args.seed)
         # price components in the summed price signal per GC (None: no price series), for
         # SpiceEV strategy oemof_solph (virtual costs are part of the sum, but not reported)
+        # and the price line of the GC power plot
         self.price_components = dict()
         for gc_name in grid_connectors.keys():
             price_csv = self.stations[gc_name].get("price_csv")
