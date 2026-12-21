@@ -33,7 +33,7 @@
             "procurement_column": "procurement", // optional: procurement column name in .csv
             "commodity_column": "commodity", // optional: commodity column name in .csv
             "virtual_column": "virtual", // optional: column name for virtual costs in .csv
-            "factor": 100  // optional: factor to multiply column values, default 1. Simulation expects ct/kWh
+            "factor": 1  // optional: factor to multiply column values, default 1. Values after factor must be in ct/kWh
         },
         "battery": {  // optional: local stationary battery
             "charging_curve_c_rate": [[0, 0.17], [1, 0.17]], // piecewise linear function that maps SoC to C-rate (kW per kWh capacity), from 0 to 1, required. Absolute charging_curve [SoC, kW] is deprecated, but still accepted. A battery without capacity accepts only the absolute charging_curve
@@ -54,7 +54,8 @@
             "factor": 0.5
         },
         "price_csv": {
-            "csv_file": "data/examples/costs/price_timeseries.csv"
+            "csv_file": "data/examples/costs/price_timeseries.csv",
+            "factor": 1
         }
     },
     "Station-10": {

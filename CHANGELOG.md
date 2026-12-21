@@ -17,7 +17,7 @@ Template:
 - [(#)]()
 ```
 
-## [unreleased]
+## [Unreleased]
 
 ### Added
 - SpiceEV strategy oemof_solph as `strategy_deps`: charging of the whole simulated period optimized by a linear optimization in SpiceEV (needs SpiceEV with oemof_solph objective)
@@ -32,6 +32,10 @@ Template:
 - this changelog
 - charging curves as C-rate (kW per kWh capacity): `charging_curve_c_rate` / `discharge_curve_c_rate` for vehicle types and stationary batteries, and `charging_curve_c_rate` in the station optimizer config; absolute curves are converted on input (needs SpiceEV with C-rate charging curves)
 ### Changed
+- **Breaking:** all energy prices are in ct/kWh, including `price_csv` values after `factor` (requires SpiceEV `dev` with ct/kWh price series); capex per kWh stays in €/kWh
+- example price time series scaled to ct/kWh, `price_csv` `factor` set to 1 in all examples
+- random price signals and default grid connector cost in ct/kWh
+- `variable_*` cost calculation without price series falls back to the matching `fixed_*` method with a warning (previously electricity costs were reported as 0)
 - absolute `charging_curve` / `discharge_curve` (kW) of vehicle types stay a regular input: converted to C-rate once on input with the given capacity, so the power scales with later capacity changes; giving both forms aborts
 - absolute `charging_curve` / `discharge_curve` (kW) of stationary batteries deprecated: converted once on input with the given capacity, with a warning showing the converted curve. The example station battery uses a C-rate curve (rounded: 0.17 C = 51 kW instead of 50 kW), the example vehicle types stay in kW (same results as before)
 - station optimizer `battery_capacity` keeps the C-rate of the charging curves: the charging power now scales with the overwritten capacity (before: same kW, other C-rate)
@@ -41,6 +45,8 @@ Template:
 - fixed legend z-order for multiple axes in extended plots ([#235](https://github.com/rl-institut/SimBA/pull/235))
 - tests: matplotlib Agg backend, pandas fix, updated test requirements ([#240](https://github.com/rl-institut/SimBA/pull/240), [#241](https://github.com/rl-institut/SimBA/pull/241), [#245](https://github.com/rl-institut/SimBA/pull/245))
 - `.gitignore`: local agent workflow files ([#251](https://github.com/rl-institut/SimBA/pull/251))
+### Removed
+- fallback from station price series to SpiceEV's price column in the cost calculation
 
 ## [2.0.0] - 2025-05-14
 

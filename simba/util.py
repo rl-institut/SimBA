@@ -430,7 +430,7 @@ def mutate_args_for_spiceev(args):
     # arguments relevant to SpiceEV, setting automatically to reduce clutter in config
     args.margin = 1
     args.ALLOW_NEGATIVE_SOC = True
-    args.PRICE_THRESHOLD = -100  # ignore price for charging decisions
+    args.PRICE_THRESHOLD = -1e6  # ignore price for charging decisions
     # in SpiceEV, default is to create a flex report
     # in SimBA, we usually want to skip it
     args.skip_flex_report = not args.create_flex_report
