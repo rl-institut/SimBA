@@ -5,8 +5,10 @@ import logging
 import datetime
 from pathlib import Path
 from typing import Dict, Iterator
+import warnings
 
 import pandas as pd
+from spice_ev.loading_curve import get_c_rate_points
 
 from simba import util, ids
 from simba.ids import INCLINE, LEVEL_OF_LOADING, SPEED, T_AMB, TEMPERATURE, CONSUMPTION
@@ -251,6 +253,23 @@ class DataContainer:
         :type data: dict
         :return: DataContainer containing station data / electrified stations
         """
+        for station_name, station in data.items():
+            battery = station.get("battery")
+            # unknown capacity: only absolute curves (checked by SpiceEV), 0: no storage
+            if battery is not None and (battery.get("capacity") or 0) > 0:
+                label = f"stationary battery at {station_name}"
+                # collect before conversion, which removes the absolute curves
+                absolute_curves = [name for name in ["charging_curve", "discharge_curve"]
+                                   if battery.get(name) is not None]
+                convert_curves_to_c_rate(battery, battery["capacity"], label)
+                # absolute battery curves deprecated (FutureWarning: shown to end users)
+                for name in absolute_curves:
+                    converted = ", ".join(
+                        f"[{soc:g}, {c:g}]" for soc, c in battery[f"{name}_c_rate"])
+                    warnings.warn(
+                        f"{label}: {name} (kW) is deprecated and was converted with capacity "
+                        f"{battery['capacity']:g} kWh to {name}_c_rate [{converted}]: power now "
+                        f"scales with capacity. Use {name}_c_rate instead.", FutureWarning)
         self.stations_data = data
         return self
 
@@ -275,6 +294,10 @@ class DataContainer:
         :type data: dict
         :return: DataContainer containing vehicle types
         """
+        for vehicle_type, charging_types in data.items():
+            for charging_type, v_info in charging_types.items():
+                convert_curves_to_c_rate(
+                    v_info, v_info["capacity"], f"vehicle type {vehicle_type}_{charging_type}")
         self.vehicle_types_data = data
         return self
 
@@ -344,6 +367,27 @@ class DataContainer:
         self.consumption_data[data_name] = df
 
         return self
+
+
+def convert_curves_to_c_rate(obj, capacity, label):
+    """ Replace charging and discharge curve of a vehicle type or battery by their C-rate form.
+
+    See docs/source/simulation_parameters.rst for the input rules.
+
+    :param obj: vehicle type or battery info, changed in place
+    :type obj: dict
+    :param capacity: capacity in kWh
+    :type capacity: float
+    :param label: name of vehicle type or battery for errors (both or no charging curve given)
+    :type label: str
+    """
+    for name in ["charging_curve", "discharge_curve"]:
+        # absolute curve (kW) converted with the given capacity
+        c_rate_points = get_c_rate_points(obj, capacity, name, label)
+        obj.pop(name, None)
+        obj.pop(f"{name}_c_rate", None)
+        if c_rate_points is not None:
+            obj[f"{name}_c_rate"] = c_rate_points
 
 
 def get_values_from_nested_key(key, data: dict) -> Iterator[any]:

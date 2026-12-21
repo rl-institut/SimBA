@@ -1,3 +1,4 @@
+from argparse import Namespace
 from copy import copy, deepcopy
 import json
 import logging
@@ -7,6 +8,7 @@ import random
 import re
 import sys
 import shutil
+import warnings
 
 from simba import station_optimizer
 import simba.optimizer_util as opt_util
@@ -357,6 +359,50 @@ class TestStationOptimization:
         opt_sched, opt_scen = run_optimization(conf, sched=sched, scen=scen, args=args)
         assert ("must stations {'Station-3', 'Station-2'}" in caplog.text or
                 "must stations {'Station-2', 'Station-3'}" in caplog.text)
+
+
+def test_charging_curve_to_soc_over_time_c_rate():
+    # 0.5 C: SoC 0.5 after one hour
+    curve = opt_util.charging_curve_to_soc_over_time(
+        [[0, 0.5], [1, 0.5]], 100, 0.5, time_step=1)
+    # numeric: up to one time step late
+    assert curve[-1].tolist() == pytest.approx([60, 0.5], abs=1)
+    # 25 kW grid limit at 100 kWh: 0.25 C, two hours
+    curve = opt_util.charging_curve_to_soc_over_time(
+        [[0, 0.5], [1, 0.5]], 100, 0.5, max_charge_from_grid=25, time_step=1)
+    assert curve[-1].tolist() == pytest.approx([120, 0.5], abs=1)
+
+
+def test_optimizer_battery_capacity_keeps_c_rate(tmp_path):
+    vehicle_types = {"5": {"oppb": {"capacity": 100, "charging_curve_c_rate": [[0, 2], [1, 2]]}}}
+    config = opt_util.OptimizerConfig()
+    config.battery_capacity = 50
+    sopt = station_optimizer.StationOptimizer(
+        Namespace(stations={}, vehicle_types=vehicle_types), None, None, config, None)
+    # same C-rate at overwritten capacity: power scales from 200 kW to 100 kW
+    sopt.set_battery_and_charging_curves()
+    assert vehicle_types["5"]["oppb"] == {"capacity": 50, "charging_curve_c_rate": [[0, 2], [1, 2]]}
+
+    # absolute curve from optimizer config: converted with overwritten capacity, no warning
+    config_path = tmp_path / "optimizer.cfg"
+    config_path.write_text("battery_capacity = 50\ncharging_curve = [[0, 150], [1, 150]]\n")
+    sopt.config = opt_util.read_config(config_path)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        sopt.set_battery_and_charging_curves()
+    assert vehicle_types["5"]["oppb"]["charging_curve_c_rate"] == [[0, 3], [1, 3]]
+
+    # C-rate from optimizer config
+    config_path.write_text("charging_curve_c_rate = [[0, 1], [1, 1]]\n")
+    sopt.config = opt_util.read_config(config_path)
+    sopt.set_battery_and_charging_curves()
+    assert vehicle_types["5"]["oppb"] == {"capacity": 50, "charging_curve_c_rate": [[0, 1], [1, 1]]}
+
+    # both given: abort
+    config_path.write_text(
+        "charging_curve = [[0, 150], [1, 150]]\ncharging_curve_c_rate = [[0, 1], [1, 1]]\n")
+    with pytest.raises(ValueError, match="either"):
+        opt_util.read_config(config_path)
 
 
 def adjust_vehicle_file(source, capacity=None, mileage=0):

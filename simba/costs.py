@@ -61,6 +61,51 @@ def calculate_costs(c_params, scenario, schedule, args):
     return cost_object
 
 
+def get_oemof_objective_rates(c_params, grid_connectors, log_missing=True):
+    """ Get capex rates per grid connector for the objective of SpiceEV strategy oemof_solph.
+
+    Rates that can't be computed from the cost parameters are left out.
+
+    :param c_params: Infrastructure component costs and specific grid operator costs
+    :type c_params: dict
+    :param grid_connectors: grid connectors of SpiceEV scenario by ID
+    :type grid_connectors: dict
+    :param log_missing: log left out rates per grid connector
+    :type log_missing: bool
+    :return: grid_connection in €/kW·a and stationary_storage_sizing in €/kWh·a per GC ID
+    :rtype: dict
+    """
+    rates = dict()
+    for gc_id, gc in grid_connectors.items():
+        rates[gc_id] = dict()
+        missing = []
+        # power dependent capex of grid connection and transformer per year, transformer
+        # maintenance (as in Costs.set_grid_connection_costs)
+        try:
+            c_params_gc = c_params[gc.grid_operator]["gc"]
+            c_params_vl = c_params_gc[gc.voltage_level]
+            rates[gc_id]["grid_connection"] = (
+                c_params_vl["capex_gc_per_kW"] / c_params_gc["lifetime_gc"]
+                + c_params_vl["capex_transformer_per_kW"] * (
+                    1 / c_params_gc["lifetime_transformer"]
+                    + c_params_gc["c_maint_transformer_per_year"]))
+        except KeyError as e:
+            missing.append(f"grid_connection (grid operator {gc.grid_operator}, gc, voltage "
+                           f"level {gc.voltage_level}: entry {e} missing)")
+        # capex per kWh of stationary storage per year, maintenance
+        try:
+            c_params_storage = c_params["stationary_storage"]
+            rates[gc_id]["stationary_storage_sizing"] = c_params_storage["capex_per_kWh"] * (
+                1 / c_params_storage["lifetime_stat_storage"]
+                + c_params_storage["c_maint_stat_storage_per_year"])
+        except KeyError as e:
+            missing.append(f"stationary_storage_sizing (stationary_storage: entry {e} missing)")
+        if missing and log_missing:
+            logging.info(f"oemof_objective_rates: {gc_id}: rates left out, not computable from "
+                         f"cost parameters: {', '.join(missing)}")
+    return rates
+
+
 class Costs:
     """ Class representing costs associated with vehicles and infrastructure.
 
@@ -464,18 +509,20 @@ class Costs:
             # STATIONARY STORAGE
             # assume there is a stationary storage
             try:
-                # calculate costs of stationary storage
-                c_stat_storage = (
-                        self.params["stationary_storage"]["capex_fix"] +
-                        self.params["stationary_storage"]["capex_per_kWh"] *
-                        self.schedule.stations[gcID]["battery"]["capacity"])
-                self.costs_per_gc[gcID]["c_stat_storage"] = c_stat_storage
+                capacity = self.schedule.stations[gcID]["battery"]["capacity"]
+                # capacity 0 (input or storage sizing result) means no storage: cost is 0
+                if capacity != 0:
+                    # calculate costs of stationary storage
+                    c_stat_storage = (
+                            self.params["stationary_storage"]["capex_fix"] +
+                            self.params["stationary_storage"]["capex_per_kWh"] * capacity)
+                    self.costs_per_gc[gcID]["c_stat_storage"] = c_stat_storage
 
-                self.costs_per_gc[gcID]["c_stat_storage_annual"] = c_stat_storage / self.params[
-                    "stationary_storage"]["lifetime_stat_storage"]
-                self.costs_per_gc[gcID]["c_maint_stat_storage_annual"] = (
-                        c_stat_storage * self.params["stationary_storage"][
-                            "c_maint_stat_storage_per_year"])
+                    self.costs_per_gc[gcID]["c_stat_storage_annual"] = c_stat_storage / (
+                        self.params["stationary_storage"]["lifetime_stat_storage"])
+                    self.costs_per_gc[gcID]["c_maint_stat_storage_annual"] = (
+                            c_stat_storage * self.params["stationary_storage"][
+                                "c_maint_stat_storage_per_year"])
             except KeyError:
                 # if no stationary storage at grid connector: cost is 0
                 pass
@@ -715,6 +762,20 @@ class Costs:
                 row.append(self.vehicles_per_gc.get(col, {}).get(key, 0))
             output.append(row)
 
+        # capacity of stationary storage, only if optimized by oemof_solph at any gc
+        storage_row = None
+        if getattr(self.schedule, "storage_sizing_gcs", None):
+            storage_row = ["stationary storage capacity", "kWh"]
+            capacities = {gc: self.schedule.stations.get(gc, {}).get("battery", {}).get("capacity")
+                          for gc in self.gcs}
+            # no storage (or 0 kWh, i.e. not simulated): empty field
+            capacities = {gc: c for gc, c in capacities.items() if c}
+            for col in self.get_columns():
+                value = (sum(capacities.values()) if col == self.CUMULATED
+                         else capacities.get(col))
+                storage_row.append(
+                    "" if value is None else round(value, self.rounding_precision))
+
         # Take a single station and take the cost parameters
         cost_parameters = self.get_gc_cost_variables()
         for key in cost_parameters:
@@ -728,4 +789,6 @@ class Costs:
                 except TypeError:
                     row.append(num)
             output.append(row)
+            if key == "max_power_in_plw" and storage_row is not None:
+                output.append(storage_row)
         return output
