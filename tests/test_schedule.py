@@ -735,3 +735,55 @@ class TestSchedule(BasicSchedule):
         s.calculate_rotation_consumption(r)
         for trip in r.trips:
             assert trip.consumption is not None
+
+    def test_given_consumption(self):
+        """ Consumption given per trip in the input is used instead of the calculation """
+        def build_schedule(given):
+            # given: {trip index of rotation 1: (consumption_driving, consumption_idle)}
+            sys.argv = ["foo", "--config", str(example_root / "configs/basic.cfg")]
+            args = util.get_args()
+            args.preferred_charging_type = "oppb"
+            vars(args).update(MANDATORY_ARGS)
+            data_container = DataContainer().fill_with_args(args)
+            for v_type in data_container.vehicle_types_data.values():
+                for v_info in v_type.values():
+                    v_info["idle_consumption"] = 2
+            rot_trips = [t for t in data_container.trip_data if t["rotation_id"] == "1"]
+            rot_trips = sorted(rot_trips, key=lambda t: t["arrival_time"])
+            for i, (driving, idle) in given.items():
+                rot_trips[i]["consumption_driving"] = driving
+                rot_trips[i]["consumption_idle"] = idle
+            sched, _ = pre_simulation(args, data_container)
+            return sched.rotations["1"]
+
+        ref = build_schedule({})
+        ref_trips = ref.trips
+        assert ref_trips[1].consumption_idle > 0
+        rot = build_schedule({1: (7.5, None), 2: (None, 0.25), 3: (4, 1), -1: (3, 9)})
+        trips = rot.trips
+        capacity = rot.schedule.vehicle_types[rot.vehicle_type][rot.charging_type]["capacity"]
+        # driving given, idle calculated from vehicle type
+        assert trips[1].consumption_driving == 7.5
+        assert trips[1].consumption_idle == pytest.approx(ref_trips[1].consumption_idle)
+        # idle given, driving calculated
+        assert trips[2].consumption_driving == pytest.approx(ref_trips[2].consumption_driving)
+        assert trips[2].consumption_idle == 0.25
+        # both given
+        assert trips[3].consumption == 5
+        assert trips[3].delta_soc == pytest.approx(-5 / capacity)
+        # idle given for last trip of rotation: ignored
+        assert trips[-1].consumption_driving == 3
+        assert trips[-1].consumption_idle == 0
+        assert trips[-1].consumption == 3
+        # other trips unchanged
+        assert trips[4].consumption == pytest.approx(ref_trips[4].consumption)
+
+        # switch charging type: given consumption kept, delta_soc scales with new capacity
+        new_ct = "depb" if rot.charging_type == "oppb" else "oppb"
+        rot.set_charging_type(new_ct)
+        new_capacity = rot.schedule.vehicle_types[rot.vehicle_type][new_ct]["capacity"]
+        assert new_capacity != capacity
+        assert rot.trips[1].consumption_driving == 7.5
+        assert rot.trips[2].consumption_idle == 0.25
+        assert rot.trips[3].consumption == 5
+        assert rot.trips[3].delta_soc == pytest.approx(-5 / new_capacity)

@@ -312,6 +312,7 @@ def recombination(schedule, args, trips, depot_trips):
                     height_difference=height_difference,
                     level_of_loading=0,  # no passengers from depot
                     mean_speed=trip_dict["mean_speed"],
+                    generated=True,
                 )
                 rotation.add_trip(initial_trip)
 
@@ -341,6 +342,7 @@ def recombination(schedule, args, trips, depot_trips):
                 height_difference=height_difference,
                 level_of_loading=0,
                 mean_speed=depot_trip["mean_speed"],
+                generated=True,
             )
 
             # check: can next trip be done with return to depot?

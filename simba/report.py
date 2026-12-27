@@ -146,7 +146,7 @@ def generate_trips_timeseries_data(schedule):
         # types
         "vehicle_type", "charging_type",
         # consumption (minimal)
-        "distance", "consumption"
+        "distance", "consumption_driving", "consumption_idle",
         # consumption (extended). Not strictly needed.
         # "distance", "temperature", "height_diff", "level_of_loading", "mean_speed",
     ]
