@@ -616,9 +616,9 @@ def plot_gc_power_timeseries(extended_plots_path, scenario, schedule, args):
             "battery power [kW]",
             "bat. stored energy [kWh]",
         ]
-        # for stations simulated with balanced market, plot price as well
-        station = schedule.stations[gcID]
-        plot_price = vars(args).get(f"strategy_{station['type']}") == "balanced_market"
+        # plot price if read from a price CSV (sum of its columns), independent of the strategy
+        # (getattr: schedules from older pickles have no price_components)
+        plot_price = getattr(schedule, "price_components", {}).get(gcID) is not None
         if plot_price:
             headers.append("price [ct/kWh]")
 
@@ -672,21 +672,21 @@ def plot_gc_power_timeseries(extended_plots_path, scenario, schedule, args):
                 ax.plot(time_values, header_values, label=_(header))
 
         if plot_price and not has_prices:
-            logging.error(f"Plot GC power: {gcID} simulated with balanced_market, but has no price")
+            # price column is dropped by SpiceEV if all prices are 0
+            logging.warning(f"Plot GC power: {gcID} has a price series, but all prices are 0, "
+                            "price not plotted")
 
         # align y axis so that 0 is shared
         # (limits not necessary, as power, energy and prices can't be compared directly)
-        # find smallest ratio of all axes
+        # find smallest ratio of all axes (largest negative share), so no axis is clipped
         ax_ylims = ax.axes.get_ylim()
         yratio = ax_ylims[0] / ax_ylims[1]
         if has_prices:
             price_ylims = twin_price.axes.get_ylim()
-            ax_yratio = ax_ylims[0] / ax_ylims[1]
-            yratio = min(ax_yratio, yratio)
+            yratio = min(price_ylims[0] / price_ylims[1], yratio)
         if has_battery_column:
             bat_ylims = twin_bat.axes.get_ylim()
-            ax_yratio = ax_ylims[0] / ax_ylims[1]
-            yratio = min(ax_yratio, yratio)
+            yratio = min(bat_ylims[0] / bat_ylims[1], yratio)
 
         ax.set_ylim(bottom=ax_ylims[1]*yratio)
         if has_prices:
@@ -695,9 +695,14 @@ def plot_gc_power_timeseries(extended_plots_path, scenario, schedule, args):
             twin_bat.set_ylim(bottom=bat_ylims[1]*yratio)
         plt.tight_layout()
 
+        # right edge of the plot part of the figure, legend placed right of it if < 1
+        layout_right = 1
         if has_prices and has_battery_column:
             # offset battery yaxis, otherwise overlap with prices
             twin_bat.spines.right.set_position(("axes", 1.2))
+            # wider figure, legend moves right of the battery axis
+            fig.set_size_inches(12, 4.8)
+            layout_right = 0.75
 
         # show time windows
         time_windows = agg_ts.get("window signal [-]")
@@ -735,7 +740,14 @@ def plot_gc_power_timeseries(extended_plots_path, scenario, schedule, args):
                         start_idx = i
 
         # ax.legend()
-        ax.legend(loc='center left', bbox_to_anchor=(1.2, 0.5))  # legend outside of plot
+        if layout_right < 1:
+            # legend right of the offset battery axis: fixed in figure coordinates and kept
+            # out of tight_layout (anchored to the axes, it moves with every layout pass)
+            legend = ax.legend(loc='center left', bbox_to_anchor=(layout_right, 0.5),
+                               bbox_transform=fig.transFigure)
+            legend.set_in_layout(False)
+        else:
+            ax.legend(loc='center left', bbox_to_anchor=(1.2, 0.5))  # legend outside of plot
         # legend might be behind twin plots, so adjust z-order
         # since this affects visibility, hide original axis frame
         if has_battery_column:
@@ -758,7 +770,7 @@ def plot_gc_power_timeseries(extended_plots_path, scenario, schedule, args):
             ax.xaxis.set_major_formatter(mdates.DateFormatter("%d.%m.%Y"))
         # ax.xaxis.set_major_formatter(mdates.DateFormatter("%A %H:%M"))  # xlabel weekday and time
         ax.tick_params(axis="x", rotation=30)
-        plt.tight_layout()
+        plt.tight_layout(rect=(0, 0, layout_right, 1))
         plt.savefig(extended_plots_path / f"{sanitize(gcID)}_power_overview.png", dpi=DPI)
         plt.savefig(extended_plots_path / f"{sanitize(gcID)}_power_overview.pdf")
         plt.close(fig)
