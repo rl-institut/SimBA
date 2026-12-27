@@ -574,21 +574,113 @@ class TestSimulate:
         assert any(r.getMessage().startswith("Plot GC power: Station-0 has a price series, but")
                    for r in caplog.records)
 
-    def test_extended_plot_negative_prices_aligned(self, tmp_path, monkeypatch):
-        # price axis with larger negative share than power axis: not clipped, zero lines aligned
-        csv_path = tmp_path / "negative_prices.csv"
-        csv_path.write_text("time,procurement\n2022-03-07 00:00:00,-100\n"
-                            "2022-03-08 00:00:00,5\n2022-03-09 00:00:00,-50\n")
-        stations = self.get_stations()
+    def get_tick_fractions(self, ax):
+        # positions of y ticks as fraction of axis height
+        bottom, top = ax.get_ylim()
+        return [(t - bottom) / (top - bottom) for t in ax.get_yticks()]
+
+    def assert_twin_on_power_grid(self, ax, twin):
+        # twin ticks on power ticks, nice tick step, data not clipped
+        power_fractions = self.get_tick_fractions(ax)
+        twin_fractions = self.get_tick_fractions(twin)
+        assert len(twin_fractions) >= 2
+        for fraction in twin_fractions:
+            assert any(fraction == pytest.approx(p, abs=1e-6) for p in power_fractions)
+        ticks = twin.get_yticks()
+        mantissa = float(f"{ticks[1] - ticks[0]:.6e}".split("e")[0])
+        assert mantissa in (1, 2, 5)
+        assert twin.get_ylim()[0] <= twin.dataLim.y0
+        assert twin.get_ylim()[1] >= twin.dataLim.y1
+
+    def set_price_csv(self, tmp_path, stations, prices):
+        # set daily procurement prices of Station-0
+        csv_path = tmp_path / "prices.csv"
+        csv_path.write_text("time,procurement\n" + "".join(
+            f"2022-03-{7 + i:02} 00:00:00,{price}\n" for i, price in enumerate(prices)))
         stations["Station-0"]["price_csv"] = {
             "csv_file": str(csv_path), "procurement_column": "procurement"}
+
+    def patch_timeseries(self, monkeypatch, change_value):
+        # change plotted values by function of column header and value
+        aggregate = report.aggregate_timeseries
+
+        def aggregate_changed(scenario, gc_id):
+            agg_ts = aggregate(scenario, gc_id)
+            agg_ts["timeseries"] = [
+                [change_value(h, v) for h, v in zip(agg_ts["header"], row)]
+                for row in agg_ts["timeseries"]]
+            return agg_ts
+        monkeypatch.setattr(report, "aggregate_timeseries", aggregate_changed)
+
+    def test_extended_plot_twin_ticks_on_power_grid(self, tmp_path, monkeypatch):
+        stations = self.get_stations()
+        stations["Station-0"]["price_csv"]["csv_file"] = str(
+            example_path / "costs/price_timeseries_extended.csv")
         fig = self.get_power_figures(tmp_path, monkeypatch, stations)["Station-0"]
+        # power, price and battery axis
+        ax, *twins = fig.axes
+        assert len(twins) == 2
+        for twin in twins:
+            self.assert_twin_on_power_grid(ax, twin)
+            # no negative data: no negative ticks, although power axis reaches below 0
+            assert ax.get_ylim()[0] < 0
+            assert twin.dataLim.y0 >= 0
+            assert min(twin.get_yticks()) == 0
+
+    def test_extended_plot_negative_prices_aligned(self, tmp_path, monkeypatch):
+        # price axis with larger negative share than power axis: not clipped, zero lines aligned
+        stations = self.get_stations()
+        self.set_price_csv(tmp_path, stations, [-100, 5, -50])
+        fig = self.get_power_figures(tmp_path, monkeypatch, stations)["Station-0"]
+        ax = fig.axes[0]
         price_ax, = self.get_price_axes(fig)
         assert price_ax.get_ylim()[0] <= -100
-        # power, price and battery axis
         assert len(fig.axes) == 3
         ratios = [a.get_ylim()[0] / a.get_ylim()[1] for a in fig.axes]
         assert ratios == pytest.approx([ratios[0]] * 3)
+        self.assert_twin_on_power_grid(ax, price_ax)
+
+        # power axis is the same as in a plot of only the power curves
+        fig_ref, ax_ref = report.plt.subplots(figsize=fig.get_size_inches())
+        for line in ax.get_lines():
+            if len(line.get_xdata()) > 0:
+                ax_ref.plot(line.get_xdata(), line.get_ydata())
+        bottom, top = ax_ref.get_ylim()
+        assert ax.get_ylim() == pytest.approx((bottom, top))
+        ticks = [t for t in ax_ref.get_yticks() if bottom <= t <= top]
+        assert list(ax.get_yticks()) == pytest.approx(ticks)
+        report.plt.close(fig_ref)
+
+    def test_extended_plot_all_negative_prices(self, tmp_path, monkeypatch):
+        # price axis not inverted
+        stations = self.get_stations()
+        self.set_price_csv(tmp_path, stations, [-100, -20, -50])
+        fig = self.get_power_figures(tmp_path, monkeypatch, stations)["Station-0"]
+        price_ax, = self.get_price_axes(fig)
+        assert price_ax.get_ylim()[0] <= -100
+        assert price_ax.get_ylim()[1] > 0
+        self.assert_twin_on_power_grid(fig.axes[0], price_ax)
+
+    def test_extended_plot_negative_prices_positive_power(self, tmp_path, monkeypatch):
+        # power axis without negative range: price axis keeps its own limits
+        monkeypatch.setitem(report.plt.rcParams, "axes.ymargin", 0)
+        self.patch_timeseries(
+            monkeypatch, lambda header, value: abs(value) if "[kW]" in header else value)
+        stations = self.get_stations()
+        self.set_price_csv(tmp_path, stations, [-100, 5, -50])
+        fig = self.get_power_figures(tmp_path, monkeypatch, stations)["Station-0"]
+        price_ax, = self.get_price_axes(fig)
+        assert fig.axes[0].get_ylim()[0] == 0
+        assert price_ax.get_ylim() == pytest.approx((-100, 5))
+
+    def test_extended_plot_empty_battery(self, tmp_path, monkeypatch):
+        # stored energy always 0: nothing to scale, battery axis keeps its own ticks
+        self.patch_timeseries(
+            monkeypatch, lambda header, value: 0 if header == "bat. stored energy [kWh]" else value)
+        fig = self.get_power_figures(tmp_path, monkeypatch, self.get_stations())["Station-0"]
+        bat_ax, = [a for a in fig.axes if a.get_ylabel() == "stored battery energy [kWh]"]
+        assert bat_ax.get_ylim()[0] < 0 < bat_ax.get_ylim()[1]
+        assert len(bat_ax.get_yticks()) >= 2
 
     def test_extended_plot_legend_right_of_battery_axis(self, tmp_path, monkeypatch):
         # price and battery: legend right of offset battery axis (incl. labels) and inside figure

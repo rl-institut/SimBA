@@ -3,7 +3,7 @@ import csv
 import datetime
 import dill as pickle
 import logging
-from math import ceil
+from math import ceil, floor, log10
 import re
 from typing import Iterable
 
@@ -676,25 +676,6 @@ def plot_gc_power_timeseries(extended_plots_path, scenario, schedule, args):
             logging.warning(f"Plot GC power: {gcID} has a price series, but all prices are 0, "
                             "price not plotted")
 
-        # align y axis so that 0 is shared
-        # (limits not necessary, as power, energy and prices can't be compared directly)
-        # find smallest ratio of all axes (largest negative share), so no axis is clipped
-        ax_ylims = ax.axes.get_ylim()
-        yratio = ax_ylims[0] / ax_ylims[1]
-        if has_prices:
-            price_ylims = twin_price.axes.get_ylim()
-            yratio = min(price_ylims[0] / price_ylims[1], yratio)
-        if has_battery_column:
-            bat_ylims = twin_bat.axes.get_ylim()
-            yratio = min(bat_ylims[0] / bat_ylims[1], yratio)
-
-        ax.set_ylim(bottom=ax_ylims[1]*yratio)
-        if has_prices:
-            twin_price.set_ylim(bottom=price_ylims[1]*yratio)
-        if has_battery_column:
-            twin_bat.set_ylim(bottom=bat_ylims[1]*yratio)
-        plt.tight_layout()
-
         # right edge of the plot part of the figure, legend placed right of it if < 1
         layout_right = 1
         if has_prices and has_battery_column:
@@ -703,6 +684,39 @@ def plot_gc_power_timeseries(extended_plots_path, scenario, schedule, args):
             # wider figure, legend moves right of the battery axis
             fig.set_size_inches(12, 4.8)
             layout_right = 0.75
+        plt.tight_layout()
+
+        # freeze limits and ticks of power axis, otherwise later layout passes may change them
+        bottom, top = ax.get_ylim()
+        ticks = [t for t in ax.get_yticks() if bottom <= t <= top]
+        ax.set_yticks(ticks)
+        ax.set_ylim(bottom, top)
+
+        # scale twin axes (twin value = factor * power value), so their ticks are on the grid lines
+        twins = ([twin_price] if has_prices else []) + ([twin_bat] if has_battery_column else [])
+        for twin in twins:
+            # data range including 0, rounded to ignore numerical noise around 0
+            d_min = min(round(twin.dataLim.y0, 6), 0)
+            d_max = max(round(twin.dataLim.y1, 6), 0)
+            if d_min == d_max == 0:
+                # only zeros: nothing to scale, keep own ticks
+                continue
+            if (bottom >= 0 and d_min < bottom) or (top <= 0 and d_max > top):
+                logging.debug(f"Plot GC power: {gcID} power axis does not cover the sign of all "
+                              f"values of '{twin.get_ylabel()}', axis keeps its own ticks")
+                continue
+            # smallest tick step of 1, 2 or 5 * 10^k with which the data fits
+            power_step = ticks[1] - ticks[0]
+            min_step = power_step * max(
+                d_max / top if d_max > 0 else 0, d_min / bottom if d_min < 0 else 0)
+            magnitude = 10.0 ** floor(log10(min_step))
+            # small tolerance: no larger step because of float inaccuracy
+            twin_step = next(
+                m * magnitude for m in (1, 2, 5, 10) if m * magnitude >= min_step * (1 - 1e-9))
+            factor = twin_step / power_step
+            # no ticks below 0 without negative data
+            twin.set_yticks([round(t * factor, 10) for t in ticks if t >= 0 or d_min < 0])
+            twin.set_ylim(bottom * factor, top * factor)
 
         # show time windows
         time_windows = agg_ts.get("window signal [-]")
