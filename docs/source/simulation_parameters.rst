@@ -188,6 +188,10 @@ The example configurations in `data/examples/configs/` contain parameter descrip
      - adaptive
      - adaptive, fixed_recharge
      - The value of assign_strategy sets the algorithm of vehicle disposition. "adaptive" uses vehicles to service rotations with the lowest soc, without the rotation getting negative. "fixed_recharge" only uses vehicles which are above the charge type specific threshold (see min_recharge_deps_oppb, min_recharge_deps_depb)
+   * - min_end_soc_adaptive
+     - 0
+     - 0...1
+     - SoC reserve of the "adaptive" vehicle dispatch: a standing vehicle is only reused for a rotation if its planned SoC at the end of the rotation exceeds this value. New vehicles are always used, even if they end below it. See :ref:`vehicle_dispatch`
    * - default_voltage_level
      - MV
      - HV, HV/MV, MV, MV/LV, LV

@@ -259,12 +259,8 @@ def generate(schedule, scenario, args):
     negative_rotations = schedule.get_negative_rotations(scenario)
 
     interval = datetime.timedelta(minutes=args.interval)
-    sim_start_time = schedule.get_departure_of_first_trip()
-    # rotations might be empty, start_time is None
-    if sim_start_time:
-        sim_start_time -= datetime.timedelta(minutes=args.signal_time_dif)
-    else:
-        sim_start_time = datetime.datetime.fromtimestamp(0)
+    # start of the simulated time grid (may precede the first remaining rotation)
+    sim_start_time = scenario.start_time
 
     incomplete_rotations = []
     rotation_socs = {}

@@ -1,3 +1,4 @@
+import argparse
 from datetime import datetime, timedelta
 import json
 import sys
@@ -188,3 +189,31 @@ class TestUtil:
             "--schedule-path", "trips.csv", "--electrified-stations-path", "stations.json"])
         with pytest.raises(FileNotFoundError):
             util.get_args()
+
+    def test_min_end_soc_adaptive_default(self, monkeypatch):
+        monkeypatch.delenv("SIMBA_DATA_DIR", raising=False)
+        monkeypatch.setattr(sys, "argv", [
+            "foo", "--schedule-path", "trips.csv", "--electrified-stations-path", "stations.json"])
+        assert util.get_args().min_end_soc_adaptive == 0
+
+    @pytest.mark.parametrize("value, valid", [
+        ("0", True), ("0.05", True), ("1", True), ("-0.01", False), ("1.5", False)])
+    def test_min_end_soc_adaptive(self, tmp_path, monkeypatch, value, valid):
+        monkeypatch.delenv("SIMBA_DATA_DIR", raising=False)
+        mandatory = ["--schedule-path", "trips.csv", "--electrified-stations-path", "stations.json"]
+        # command line
+        monkeypatch.setattr(sys, "argv", ["foo", "--min-end-soc-adaptive", value] + mandatory)
+        if valid:
+            assert util.get_args().min_end_soc_adaptive == float(value)
+        else:
+            with pytest.raises(SystemExit):
+                util.get_args()
+        # config
+        config = tmp_path / "simba.cfg"
+        config.write_text(f"min_end_soc_adaptive = {value}\n", encoding="utf-8")
+        monkeypatch.setattr(sys, "argv", ["foo", "--config", str(config)] + mandatory)
+        if valid:
+            assert util.get_args().min_end_soc_adaptive == float(value)
+        else:
+            with pytest.raises(argparse.ArgumentTypeError):
+                util.get_args()
